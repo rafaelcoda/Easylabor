@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiClientError, PHOTO_BUCKET, STATUS_LABEL, categoryName, createClient, eventLabel, PAYMENT_STATUS_LABEL, WEEKDAYS, auditLabel, formatSetting, LEVEL_NAME, LEVEL_HELP, COLLABORATOR_STATUS_LABEL, SYNC_STATUS_LABEL, errorMessage, formatBRL, photoPath } from '../src';
+import { ApiClientError, PHOTO_BUCKET, STATUS_LABEL, categoryName, createClient, eventLabel, PAYMENT_STATUS_LABEL, WEEKDAYS, auditLabel, formatSetting, LEVEL_NAME, LEVEL_HELP, COLLABORATOR_STATUS_LABEL, SYNC_STATUS_LABEL, syncCodeLabel, formatSyncLog, SYNC_STEP_LABEL, DAY_KIND_LABEL, dayPriceNote, dayExtraLabel, type SyncErrorLog, errorMessage, formatBRL, photoPath } from '../src';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const make = (impl: (url: string, init: RequestInit) => Response | Promise<Response>, token: string | null = 'tok') => {
@@ -163,13 +163,66 @@ describe('cliente da API', () => {
     expect(f.mock.calls[1]![0]).toBe('https://api.test/v1/admin/collaborators/sync-runs');
     await api.requestCollaboratorSync();
     expect([f.mock.calls[2]![0], f.mock.calls[2]![1].method]).toEqual(['https://api.test/v1/admin/collaborators/sync', 'POST']);
+    expect(JSON.parse(f.mock.calls[2]![1].body as string)).toEqual({ full: false });
     await api.linkCollaborator('c1', '(27) 99888-1122');
     expect([f.mock.calls[3]![0], f.mock.calls[3]![1].method]).toEqual(['https://api.test/v1/admin/collaborators/c1/link', 'PUT']);
     expect(JSON.parse(f.mock.calls[3]![1].body as string)).toEqual({ phone: '(27) 99888-1122' });
     await api.unlinkCollaborator('c1');
     expect(f.mock.calls[4]![1].method).toBe('DELETE');
+    await api.requestCollaboratorSync(true);
+    expect(JSON.parse(f.mock.calls[5]![1].body as string)).toEqual({ full: true });
     expect(COLLABORATOR_STATUS_LABEL.FIRED).toBe('Desligado');
     expect(SYNC_STATUS_LABEL.error).toBe('Com erro');
     expect(auditLabel('collaborator.auto_linked')).toMatch(/automático/);
+  });
+
+  it('log da carga: consulta, nomes legíveis e texto para copiar', async () => {
+    const { f, api } = make(() => json(200, { items: [] }));
+    await api.collaboratorSyncErrors({ run: 'r1', level: 'error', limit: 20 });
+    expect(f.mock.calls[0]![0]).toBe('https://api.test/v1/admin/collaborators/sync-errors?run=r1&level=error&limit=20');
+    expect(syncCodeLabel('http_401')).toBe('HTTP 401');
+    expect(syncCodeLabel('timeout')).toBe('Tempo esgotado');
+    expect(syncCodeLabel('no_cursor')).toBe('Cursor da próxima página não encontrado');
+    expect(syncCodeLabel('algo_novo')).toBe('algo_novo');
+    expect(SYNC_STEP_LABEL.write).toBe('Gravação no banco');
+
+    const e = (over: Partial<SyncErrorLog>): SyncErrorLog => ({
+      id: 'x', seq: 1, run_id: '3f2a9c10-aaaa-4bbb-8ccc-000000000000', occurred_at: '2026-10-20T06:00:12Z', level: 'error', step: 'list', code: 'http_503',
+      message: 'A Easy365 respondeu HTTP 503 em /collaborators', http_status: 503, request_path: '/collaborators?limit=100&cursor=1', page: 2, cursor: '1', attempt: 1, mode: 'full', elapsed_ms: 900,
+      details: { snippet: 'retry-after 30s | indisponível' }, ...over,
+    });
+    expect(formatSyncLog([e({}), e({ level: 'warning', step: 'stats', code: 'network', message: 'Falha de rede', http_status: null, request_path: null, page: null, cursor: null, mode: 'incremental', details: {} })])).toBe(
+      '20/10/2026 03:00:12 | ERRO | Leitura de página | http_503 | A Easy365 respondeu HTTP 503 em /collaborators | /collaborators?limit=100&cursor=1 | HTTP 503 | página 2 | cursor 1 | carga 3f2a9c10 | tentativa 1 | completa | resposta: retry-after 30s | indisponível\n' +
+      '20/10/2026 03:00:12 | AVISO | Estatísticas | network | Falha de rede | carga 3f2a9c10 | tentativa 1 | incremental',
+    );
+  });
+
+  it('preço por tipo de dia, políticas e feriados: rotas e textos', async () => {
+    const { f, api } = make(() => json(200, { items: [], year: 2026 }));
+    await api.quote('pro1', 'pintor', { date: '2026-10-24', address_id: 'a1' });
+    expect(f.mock.calls[0]![0]).toBe('https://api.test/v1/bookings/quote');
+    expect(JSON.parse((f.mock.calls[0]![1] as RequestInit).body as string)).toEqual({ professional_id: 'pro1', category: 'pintor', date: '2026-10-24', address_id: 'a1' });
+    await api.quote('pro1', 'pintor');
+    expect(JSON.parse((f.mock.calls[1]![1] as RequestInit).body as string)).toEqual({ professional_id: 'pro1', category: 'pintor' });
+    await api.policies();
+    expect(f.mock.calls[2]![0]).toBe('https://api.test/v1/policies');
+    await api.adminHolidays(2027);
+    expect(f.mock.calls[3]![0]).toBe('https://api.test/v1/admin/holidays?year=2027');
+    await api.createHoliday({ day: '2026-10-28', name: 'Servidor', uf: 'ES' });
+    expect((f.mock.calls[4]![1] as RequestInit).method).toBe('POST');
+    await api.deleteHoliday('h1');
+    expect([f.mock.calls[5]![0], (f.mock.calls[5]![1] as RequestInit).method]).toEqual(['https://api.test/v1/admin/holidays/h1', 'DELETE']);
+
+    expect(DAY_KIND_LABEL).toEqual({ weekday: 'Dia útil', saturday: 'Sábado', sunday_holiday: 'Domingo ou feriado' });
+    expect(dayPriceNote('weekday', 10000)).toBeNull();
+    expect(dayPriceNote('saturday', 12500)).toBe('Sábado · +25%');
+    expect(dayPriceNote('sunday_holiday', 15000)).toBe('Domingo ou feriado · +50%');
+    expect(dayPriceNote('saturday', 11250)).toBe('Sábado · +12,5%');
+    expect(dayPriceNote('saturday', 10000)).toBeNull(); // adicional desligado: sem nota
+    expect(dayExtraLabel('saturday', 12500)).toBe('Adicional de sábado (+25%)');
+    expect(dayExtraLabel('sunday_holiday', 15000)).toBe('Adicional de domingo (+50%)');
+    expect(dayExtraLabel('sunday_holiday', 15000, 'Finados')).toBe('Adicional de feriado (Finados, +50%)');
+    expect(dayExtraLabel('saturday', 11250)).toBe('Adicional de sábado (+12,5%)');
+    expect(dayExtraLabel('weekday', 10000)).toBeNull();
   });
 });

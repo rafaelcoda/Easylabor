@@ -1,4 +1,5 @@
 import { DEFAULT_CONFIG, type Config } from './config';
+import { rateForDay, type DayKind } from './dayKind';
 import { applyBps, assertCents, type Cents } from './money';
 
 export interface Quote {
@@ -24,6 +25,20 @@ export function quote(dailyRateCents: Cents, cfg: Config = DEFAULT_CONFIG): Quot
     professionalNetCents: dailyRateCents - commissionCents,
     currency: 'BRL',
   };
+}
+
+export interface DayQuote extends Quote {
+  /** Diária cadastrada pelo profissional (dia útil). */
+  baseRateCents: Cents;
+  dayKind: DayKind;
+  /** Multiplicador aplicado à base (10000 = ×1,00; 12500 = ×1,25). */
+  multiplierBps: number;
+}
+
+/** Orçamento para um dia específico: a diária base recebe o adicional do tipo do dia (sábado, domingo e feriado); taxas e comissão incidem sobre o valor já com adicional. */
+export function quoteForDay(baseRateCents: Cents, kind: DayKind, cfg: Config = DEFAULT_CONFIG): DayQuote {
+  const d = rateForDay(baseRateCents, kind, cfg);
+  return { ...quote(d.rateCents, cfg), baseRateCents: d.baseRateCents, dayKind: kind, multiplierBps: d.multiplierBps };
 }
 
 export interface AdvanceQuote {

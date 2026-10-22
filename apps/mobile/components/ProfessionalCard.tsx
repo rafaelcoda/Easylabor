@@ -1,5 +1,5 @@
 import { Image, Pressable, Text, View } from 'react-native';
-import { categoryName, formatBRL, type ProfessionalResult } from '../lib/client';
+import { categoryName, dayPriceNote, formatBRL, type ProfessionalResult } from '../lib/client';
 import { DEMO_AVATARES } from '../lib/config';
 import { initials, km } from '../lib/format';
 import { BRAND, C } from '../lib/theme';
@@ -73,6 +73,7 @@ export function ProfessionalCard({ r, dayText, onPress, avatar }: { r: Professio
           <View>
             <Text style={{ color: C.muted, fontSize: 12 }}>a partir de</Text>
             <Text style={{ fontSize: 22, fontWeight: '800', color: C.ink }}>{formatBRL(r.daily_rate_cents)}</Text>
+            {dayPriceNote(r.day_kind, r.multiplier_bps) && <Text style={{ color: C.pri, fontSize: 12, fontWeight: '700' }}>{dayPriceNote(r.day_kind, r.multiplier_bps)}</Text>}
           </View>
           <View style={{ backgroundColor: C.priSoft, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 11 }}>
             <Text style={{ color: C.pri, fontWeight: '700' }}>Solicitar  →</Text>

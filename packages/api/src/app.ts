@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, quote as makeQuote, type BookingAction } from '@diaria/core';
+import { DEFAULT_CONFIG, policySummary, quoteForDay as makeQuoteForDay, type BookingAction } from '@diaria/core';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
@@ -12,11 +12,12 @@ import { applyAction, createBooking, getBooking, listBookings, redirectOffer } f
 import { adminBookings, adminOverview, adminSchedule } from './services/admin';
 import {
   adminAudit, adminCategories, adminClientDetail, adminClients, adminConfig, adminProfessionalDetail, createCategory,
-  platformOverview, resetConfig, setConfig, setProfessionalVisible, setUserStatus, updateCategory,
+  adminHolidays, createHoliday, deleteHoliday, platformOverview, resetConfig, setConfig, setProfessionalVisible, setUserStatus, updateCategory,
 } from './services/manage';
+import { dayInfoFor } from './services/dayPricing';
 import { adminPeople } from './services/people';
 import { loadConfig } from './services/settings';
-import { adminCollaborators, linkCollaborator, requestSync, syncRuns, unlinkCollaborator } from './services/collaborators';
+import { adminCollaborators, linkCollaborator, requestSync, syncErrors, syncRuns, unlinkCollaborator } from './services/collaborators';
 import { acceptInvite, inviteMember, listTeam, revokeInvite, setMemberLevel, setMemberStatus } from './services/team';
 import { handlePaymentEvent } from './services/payments';
 import { searchProfessionals } from './services/search';
@@ -47,7 +48,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use o formato AAAA-MM-DD')
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'use o formato HH:MM');
 const coords = { lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) };
 
-const quoteBody = z.object({ professional_id: uuid, category: z.string().min(1) });
+const quoteBody = z.object({ professional_id: uuid, category: z.string().min(1), date: date.optional(), address_id: uuid.optional() });
 const createBody = z.object({
   professional_id: uuid,
   category: z.string().min(1),
@@ -77,7 +78,12 @@ const clientListQuery = z.object({ ...pageQuery, status: z.enum(['active', 'susp
 const suspendBody = z.object({ reason: z.string().trim().min(3, 'informe o motivo').max(300) });
 const reactivateBody = z.object({ reason: z.string().trim().max(300).optional() });
 const visibleBody = z.object({ visible: z.boolean(), reason: z.string().trim().max(300).optional() });
+const lines = z.array(z.string().trim().min(1).max(120)).max(12);
 const categoryPatch = z.object({
+  description: z.string().trim().max(400).nullable().optional(),
+  hours_per_day: z.number().int().min(1).max(12).optional(),
+  includes: lines.optional(),
+  client_provides: lines.optional(),
   name: z.string().trim().min(2).max(60).optional(),
   min_daily_rate_cents: z.number().int().min(0).max(10_000_000).optional(),
   max_daily_rate_cents: z.number().int().min(0).max(10_000_000).optional(),
@@ -85,6 +91,10 @@ const categoryPatch = z.object({
   active: z.boolean().optional(),
 });
 const categoryCreate = z.object({
+  description: z.string().trim().max(400).nullable().optional(),
+  hours_per_day: z.number().int().min(1).max(12).optional(),
+  includes: lines.optional(),
+  client_provides: lines.optional(),
   slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'use letras minúsculas, números e hífen').min(2).max(40),
   name: z.string().trim().min(2).max(60),
   min_daily_rate_cents: z.number().int().min(0).max(10_000_000),
@@ -92,6 +102,7 @@ const categoryCreate = z.object({
   min_photos_checkout: z.number().int().min(0).max(10).default(1),
 });
 const configBody = z.object({ value: z.number().int() });
+const holidayBody = z.object({ day: date, name: z.string().trim().min(2).max(80), uf: z.string().trim().length(2).nullable().optional() });
 const collabQuery = z.object({
   ...pageQuery,
   status: z.string().max(30).optional(),
@@ -99,6 +110,12 @@ const collabQuery = z.object({
   view: z.enum(['linked', 'waiting', 'unlinked', 'missing']).optional(),
 });
 const linkBody = z.object({ phone: z.string().trim().min(8).max(30) });
+const syncBody = z.object({ full: z.boolean().default(false) });
+const syncErrorsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  run: z.string().uuid().optional(),
+  level: z.enum(['error', 'warning']).optional(),
+});
 const levelSchema = z.enum(['owner', 'operator']);
 const inviteBody = z.object({ full_name: z.string().trim().min(3, 'informe o nome').max(120), phone: z.string().trim().min(8).max(30), level: levelSchema.default('operator') });
 const levelBody = z.object({ level: levelSchema });
@@ -189,6 +206,7 @@ export function createApp(deps: Deps) {
     provider: deps.paymentProvider ?? createMockProvider(),
     verifyPhotoUploads: deps.verifyPhotoUploads ?? false,
     easy365: deps.easy365,
+    paymentsEnabled: deps.paymentsEnabled ?? false,
   };
   const app = new Hono<Env>();
 
@@ -222,10 +240,13 @@ export function createApp(deps: Deps) {
 
   app.get('/v1/categories', async (c) => {
     const rows = await ctx.sql`
-      SELECT slug, name, min_daily_rate_cents, max_daily_rate_cents, min_photos_checkout, checklist
+      SELECT slug, name, min_daily_rate_cents, max_daily_rate_cents, min_photos_checkout, checklist, description, hours_per_day, includes, client_provides
       FROM service_categories WHERE active ORDER BY name`;
     return c.json({ items: rows });
   });
+
+  // Regras e garantias em texto, geradas da configuração em vigor (app e site mostram exatamente isto).
+  app.get('/v1/policies', async (c) => c.json(policySummary(ctx.config, { paymentsEnabled: ctx.paymentsEnabled ?? false })));
 
   // ---- autenticadas
   // CORS: só as origens autorizadas (o painel web). O app em Expo não usa navegador e não precisa.
@@ -243,7 +264,7 @@ export function createApp(deps: Deps) {
   const IDENTITY_ONLY = new Set(['/v1/me', '/v1/me/register', '/v1/admin/accept-invite']);
 
   app.use('/v1/*', async (c, next) => {
-    if (c.req.path === '/v1/categories') return next();
+    if (c.req.path === '/v1/categories' || c.req.path === '/v1/policies') return next();
     const user = await deps.authenticate(c.req.raw);
     if (user) {
       c.set('user', user);
@@ -398,6 +419,19 @@ export function createApp(deps: Deps) {
     const admin = needOwner(c);
     return c.json(await updateCategory(ctx, admin, c.req.param('slug'), parse(categoryPatch, await jsonBody(c.req.raw))));
   });
+  app.get('/v1/admin/holidays', async (c) => {
+    needRole(c, 'admin');
+    const year = parse(z.coerce.number().int().min(2024).max(2100).default(new Date(ctx.now().getTime() - 3 * 3_600_000).getUTCFullYear()), query(c).year);
+    return c.json({ year, items: await adminHolidays(ctx, year) });
+  });
+  app.post('/v1/admin/holidays', async (c) => {
+    const owner = needOwner(c);
+    return c.json(await createHoliday(ctx, owner, parse(holidayBody, await jsonBody(c.req.raw))), 201);
+  });
+  app.delete('/v1/admin/holidays/:id', async (c) => {
+    await deleteHoliday(ctx, needOwner(c), parse(uuid, c.req.param('id')));
+    return c.body(null, 204);
+  });
   app.get('/v1/admin/config', async (c) => {
     needRole(c, 'admin');
     return c.json({ items: await adminConfig(ctx) });
@@ -421,7 +455,16 @@ export function createApp(deps: Deps) {
     needRole(c, 'admin');
     return c.json({ items: await syncRuns(ctx, 15) });
   });
-  app.post('/v1/admin/collaborators/sync', async (c) => c.json(await requestSync(ctx, needOwner(c)), 202));
+  app.get('/v1/admin/collaborators/sync-errors', async (c) => {
+    needRole(c, 'admin');
+    const q = parse(syncErrorsQuery, query(c));
+    return c.json({ items: await syncErrors(ctx, { runId: q.run, level: q.level, limit: q.limit }) });
+  });
+  app.post('/v1/admin/collaborators/sync', async (c) => {
+    const owner = needOwner(c);
+    const b = parse(syncBody, await jsonBody(c.req.raw).catch(() => ({})));
+    return c.json(await requestSync(ctx, owner, b.full), 202);
+  });
   app.put('/v1/admin/collaborators/:id/link', async (c) => {
     const owner = needOwner(c);
     const b = parse(linkBody, await jsonBody(c.req.raw));
@@ -476,7 +519,15 @@ export function createApp(deps: Deps) {
       JOIN service_categories cat ON cat.id = o.category_id AND cat.slug = ${body.category}
       WHERE o.professional_id = ${body.professional_id} AND o.active`;
     if (!rows[0]) throw notFound('Oferta do profissional');
-    return c.json(makeQuote(Number(rows[0].daily_rate_cents), ctx.config));
+    // Com a data, o orçamento já vem com o adicional de sábado, domingo ou feriado (o estado do endereço conta para feriados estaduais).
+    let uf: string | null = null;
+    const user = c.get('user');
+    if (body.address_id && user) {
+      const a = await ctx.sql`SELECT state FROM addresses WHERE id = ${body.address_id} AND client_id = ${user.id}`;
+      uf = (a[0]?.state as string | undefined) ?? null;
+    }
+    const info = body.date ? await dayInfoFor(ctx.sql, body.date, uf) : { kind: 'weekday' as const };
+    return c.json({ ...makeQuoteForDay(Number(rows[0].daily_rate_cents), info.kind, ctx.config), ...('holiday' in info && info.holiday ? { holiday: info.holiday } : {}) });
   });
 
   app.get('/v1/search/professionals', async (c) => {

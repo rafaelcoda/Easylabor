@@ -25,6 +25,9 @@ export interface Config {
   clientFeeBps: number;
   commissionBps: number;
   advanceFeeBps: number;
+  /** Adicional sobre a diária aos sábados e aos domingos e feriados, em pontos-base (2500 = +25%). */
+  saturdaySurchargeBps: number;
+  holidaySurchargeBps: number;
 
   acceptDeadlineMinutes: number;
   acceptDeadlineShortMinutes: number;
@@ -54,6 +57,8 @@ export const DEFAULT_CONFIG: Config = {
   clientFeeBps: 500,
   commissionBps: 1200,
   advanceFeeBps: 300,
+  saturdaySurchargeBps: 2500,
+  holidaySurchargeBps: 5000,
 
   acceptDeadlineMinutes: 15,
   acceptDeadlineShortMinutes: 5,

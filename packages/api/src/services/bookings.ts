@@ -12,17 +12,20 @@ import {
   professionalCancellation,
   professionalNoShow,
   quote as makeQuote,
+  quoteForDay as makeQuoteForDay,
   shouldSuspend,
   transition,
   validateCheckIn,
   type Actor,
   type BookingAction,
   type BookingStatus,
+  type DayKind,
   type Quote,
 } from '@diaria/core';
 import { inTransaction, type Sql } from '../db';
 import { ApiError, conflict, forbidden, notFound, unprocessable } from '../errors';
 import type { AuthUser, Ctx } from '../types';
+import { dayInfoFor } from './dayPricing';
 import { newRef, writeLedger } from './ledgerWriter';
 import { searchProfessionals } from './search';
 
@@ -38,6 +41,10 @@ interface BookingRow {
   ends_at: Date;
   description: string;
   daily_rate_cents: number;
+  /** Diária cadastrada pelo profissional (dia útil); daily_rate_cents é a cobrada, já com o adicional do dia. */
+  base_rate_cents: number;
+  day_kind: DayKind;
+  rate_multiplier_bps: number;
   client_fee_cents: number;
   commission_cents: number;
   status: BookingStatus;
@@ -124,6 +131,7 @@ async function toView(tx: Sql, b: BookingRow, user: AuthUser) {
       commission_cents: q.commissionCents,
       professional_net_cents: q.professionalNetCents,
     },
+    pricing: { base_rate_cents: Number(b.base_rate_cents), day_kind: b.day_kind, multiplier_bps: b.rate_multiplier_bps },
     district: b.district,
     address: showAddress
       ? { street: b.street, number: b.number, complement: b.complement, district: b.district, city: b.city, state: b.state, reference: b.reference, lat: b.addr_lat, lng: b.addr_lng }
@@ -184,7 +192,7 @@ export async function createBooking(ctx: Ctx, user: AuthUser, input: CreateBooki
     const cp = await tx`SELECT 1 FROM client_profiles WHERE user_id = ${user.id}`;
     if (!cp[0]) throw unprocessable('client_profile_missing', 'Complete seu cadastro de cliente');
 
-    const addr = await tx`SELECT 1 FROM addresses WHERE id = ${input.addressId} AND client_id = ${user.id}`;
+    const addr = await tx`SELECT state FROM addresses WHERE id = ${input.addressId} AND client_id = ${user.id}`;
     if (!addr[0]) throw notFound('Endereço');
 
     const offer = await tx`
@@ -209,7 +217,9 @@ export async function createBooking(ctx: Ctx, user: AuthUser, input: CreateBooki
         AND tstzrange(starts_at, ends_at) && tstzrange(${startsAt.toISOString()}::timestamptz, ${endsAt.toISOString()}::timestamptz) LIMIT 1`;
     if (!free[0] || clash[0]) throw conflict('slot_unavailable', 'O profissional não está livre nesse horário');
 
-    const q = makeQuote(Number(o.daily_rate_cents), ctx.config);
+    // O adicional de sábado, domingo e feriado depende do dia do serviço e do estado do endereço.
+    const day = await dayInfoFor(tx, input.date, (addr[0].state as string | null) ?? null);
+    const q = makeQuoteForDay(Number(o.daily_rate_cents), day.kind, ctx.config);
     const code = (await tx`SELECT 'D-' || nextval('booking_code_seq') AS code`)[0]!.code as string;
     const bookingId = crypto.randomUUID();
 
@@ -228,10 +238,10 @@ export async function createBooking(ctx: Ctx, user: AuthUser, input: CreateBooki
 
     await tx`
       INSERT INTO bookings (id, code, client_id, requested_by, professional_id, category_id, address_id, starts_at, ends_at,
-                            description, daily_rate_cents, client_fee_cents, commission_cents, status)
+                            description, daily_rate_cents, client_fee_cents, commission_cents, base_rate_cents, day_kind, rate_multiplier_bps, status)
       VALUES (${bookingId}, ${code}, ${user.id}, ${user.id}, ${input.professionalId}, ${o.category_id}, ${input.addressId},
               ${startsAt.toISOString()}::timestamptz, ${endsAt.toISOString()}::timestamptz, ${input.description},
-              ${q.dailyRateCents}, ${q.clientFeeCents}, ${q.commissionCents}, 'awaiting_payment')`;
+              ${q.dailyRateCents}, ${q.clientFeeCents}, ${q.commissionCents}, ${q.baseRateCents}, ${q.dayKind}, ${q.multiplierBps}, 'awaiting_payment')`;
 
     await tx`
       INSERT INTO payments (booking_id, method, amount_cents, status, provider, provider_payment_id, pix_qr_payload, pix_expires_at)
@@ -475,7 +485,7 @@ export async function redirectOffer(ctx: Ctx, bookingId: string, trigger: 'decli
 
     const ranked = await searchProfessionals(
       tx,
-      { category: b.category_slug, date: tzDate(b.starts_at), lat: b.addr_lat, lng: b.addr_lng, clientId: b.client_id, limit: 50 },
+      { category: b.category_slug, date: tzDate(b.starts_at), lat: b.addr_lat, lng: b.addr_lng, clientId: b.client_id, limit: 50, day: { kind: b.day_kind, multiplierBps: b.rate_multiplier_bps } },
       ctx.config,
     );
     let next: string | null = null;

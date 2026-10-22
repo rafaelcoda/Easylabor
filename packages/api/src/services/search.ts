@@ -1,6 +1,7 @@
-import { DEFAULT_CONFIG, rankProfessionals, type Config } from '@diaria/core';
+import { DEFAULT_CONFIG, rankProfessionals, rateForDay, rateAtMultiplier, type Config, type DayKind } from '@diaria/core';
 import type { Sql } from '../db';
 import { notFound } from '../errors';
+import { dayInfoFor } from './dayPricing';
 
 export interface SearchParams {
   category: string;
@@ -10,20 +11,28 @@ export interface SearchParams {
   addressId?: string;
   clientId: string;
   limit: number;
+  /** Tipo do dia e multiplicador já definidos (reenvio de um pedido existente). Sem isto, são calculados pela data e pelo estado do endereço. */
+  day?: { kind: DayKind; multiplierBps: number };
 }
 
 export async function searchProfessionals(sql: Sql, p: SearchParams, cfg: Config = DEFAULT_CONFIG) {
   let lat = p.lat;
   let lng = p.lng;
+  let uf: string | null = null;
   if (p.addressId) {
     const a = await sql`
-      SELECT ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng
+      SELECT ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng, state
       FROM addresses WHERE id = ${p.addressId} AND client_id = ${p.clientId}`;
     if (!a[0]) throw notFound('Endereço');
     lat = a[0].lat as number;
     lng = a[0].lng as number;
+    uf = (a[0].state as string | null) ?? null;
   }
-  if (lat === undefined || lng === undefined) throw new Error('lat/lng ausentes');
+  if (lat === undefined || lat === null || lng === undefined) throw new Error('lat/lng ausentes');
+  // Adicional do dia: o mesmo para todos os profissionais daquela data.
+  const dayKind = p.day?.kind ?? (await dayInfoFor(sql, p.date, uf)).kind;
+  const multiplierBps = p.day?.multiplierBps ?? rateForDay(10_000, dayKind, cfg).multiplierBps;
+  const effective = (base: number) => (p.day ? rateAtMultiplier(base, p.day.multiplierBps) : rateForDay(base, dayKind, cfg).rateCents);
 
   const rows = await sql`
     SELECT p.user_id AS id, u.full_name, p.photo_url, p.rating_avg::float8 AS rating_avg, p.rating_count,
@@ -61,7 +70,11 @@ export async function searchProfessionals(sql: Sql, p: SearchParams, cfg: Config
     name: x.row.full_name as string,
     photo_url: (x.row.photo_url as string | null) ?? null,
     category: p.category,
-    daily_rate_cents: x.dailyRateCents,
+    // Preço cobrado naquele dia (já com o adicional). A ordem do ranking usa a diária base, que é a que o profissional cadastrou.
+    daily_rate_cents: effective(x.dailyRateCents),
+    base_rate_cents: x.dailyRateCents,
+    day_kind: dayKind,
+    multiplier_bps: multiplierBps,
     rating_avg: x.rating,
     rating_count: Number(x.row.rating_count),
     completed_count: Number(x.row.completed_count),

@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG } from '@diaria/core';
+import { DEFAULT_CONFIG, dayInfo, nationalHolidays } from '@diaria/core';
 import { inTransaction, type Sql } from '../db';
 import { ApiError, conflict, forbidden, notFound, unprocessable } from '../errors';
 import type { AuthUser, Ctx } from '../types';
@@ -225,10 +225,10 @@ export async function platformOverview(ctx: Ctx, days: number) {
 // ------------------------------------------------------------------ plataforma: serviços
 export async function adminCategories(ctx: Ctx) {
   const rows = await ctx.sql`
-    SELECT c.slug, c.name, c.min_daily_rate_cents, c.max_daily_rate_cents, c.min_photos_checkout, c.active,
+    SELECT c.slug, c.name, c.min_daily_rate_cents, c.max_daily_rate_cents, c.min_photos_checkout, c.active, c.description, c.hours_per_day, c.includes, c.client_provides,
            (SELECT count(*)::int FROM service_offers o JOIN professional_profiles p ON p.user_id = o.professional_id WHERE o.category_id = c.id AND o.active) AS professionals
     FROM service_categories c ORDER BY c.active DESC, c.name`;
-  return rows.map((r) => ({ slug: r.slug, name: r.name, min_daily_rate_cents: num(r.min_daily_rate_cents), max_daily_rate_cents: num(r.max_daily_rate_cents), min_photos_checkout: r.min_photos_checkout, active: r.active, professionals: r.professionals }));
+  return rows.map((r) => ({ slug: r.slug, name: r.name, min_daily_rate_cents: num(r.min_daily_rate_cents), max_daily_rate_cents: num(r.max_daily_rate_cents), min_photos_checkout: r.min_photos_checkout, active: r.active, description: (r.description as string | null) ?? null, hours_per_day: r.hours_per_day as number, includes: r.includes as string[], client_provides: r.client_provides as string[], professionals: r.professionals }));
 }
 
 export interface CategoryPatch {
@@ -237,11 +237,19 @@ export interface CategoryPatch {
   max_daily_rate_cents?: number;
   min_photos_checkout?: number;
   active?: boolean;
+  /** Texto curto do serviço; null apaga. */
+  description?: string | null;
+  /** Horas que a diária cobre (1 a 12). */
+  hours_per_day?: number;
+  /** O que o cliente recebe incluso na diária, um item por linha. */
+  includes?: string[];
+  /** O que fica por conta do cliente (materiais, equipamentos). */
+  client_provides?: string[];
 }
 
 export async function updateCategory(ctx: Ctx, admin: AuthUser, slug: string, patch: CategoryPatch) {
   return inTransaction(ctx.sql, async (tx) => {
-    const c = (await tx`SELECT id, name, min_daily_rate_cents, max_daily_rate_cents, min_photos_checkout, active FROM service_categories WHERE slug = ${slug} FOR UPDATE`)[0];
+    const c = (await tx`SELECT id, name, min_daily_rate_cents, max_daily_rate_cents, min_photos_checkout, active, description, hours_per_day, includes, client_provides FROM service_categories WHERE slug = ${slug} FOR UPDATE`)[0];
     if (!c) throw notFound('Serviço');
     const next = {
       name: patch.name ?? (c.name as string),
@@ -249,27 +257,71 @@ export async function updateCategory(ctx: Ctx, admin: AuthUser, slug: string, pa
       max: patch.max_daily_rate_cents ?? num(c.max_daily_rate_cents),
       photos: patch.min_photos_checkout ?? (c.min_photos_checkout as number),
       active: patch.active ?? (c.active as boolean),
+      description: patch.description === undefined ? ((c.description as string | null) ?? null) : patch.description,
+      hours: patch.hours_per_day ?? (c.hours_per_day as number),
+      includes: patch.includes ?? (c.includes as string[]),
+      clientProvides: patch.client_provides ?? (c.client_provides as string[]),
     };
     if (next.max < next.min) throw unprocessable('invalid_range', 'O valor máximo da diária não pode ser menor que o mínimo');
     await tx`
       UPDATE service_categories SET name = ${next.name}, min_daily_rate_cents = ${next.min}, max_daily_rate_cents = ${next.max},
-             min_photos_checkout = ${next.photos}, active = ${next.active} WHERE id = ${c.id}`;
+             min_photos_checkout = ${next.photos}, active = ${next.active}, description = ${next.description}, hours_per_day = ${next.hours},
+             includes = ${tx.json(next.includes as never)}, client_provides = ${tx.json(next.clientProvides as never)} WHERE id = ${c.id}`;
     await audit(tx, admin.id, 'category.updated', 'service_categories', c.id as string,
-      { name: c.name, min_daily_rate_cents: num(c.min_daily_rate_cents), max_daily_rate_cents: num(c.max_daily_rate_cents), min_photos_checkout: c.min_photos_checkout, active: c.active },
-      { name: next.name, min_daily_rate_cents: next.min, max_daily_rate_cents: next.max, min_photos_checkout: next.photos, active: next.active });
+      { name: c.name, min_daily_rate_cents: num(c.min_daily_rate_cents), max_daily_rate_cents: num(c.max_daily_rate_cents), min_photos_checkout: c.min_photos_checkout, active: c.active, description: c.description, hours_per_day: c.hours_per_day, includes: c.includes, client_provides: c.client_provides },
+      { name: next.name, min_daily_rate_cents: next.min, max_daily_rate_cents: next.max, min_photos_checkout: next.photos, active: next.active, description: next.description, hours_per_day: next.hours, includes: next.includes, client_provides: next.clientProvides });
     return { slug, ...patch };
   });
 }
 
-export async function createCategory(ctx: Ctx, admin: AuthUser, input: { slug: string; name: string; min_daily_rate_cents: number; max_daily_rate_cents: number; min_photos_checkout: number }) {
+export async function createCategory(ctx: Ctx, admin: AuthUser, input: { slug: string; name: string; min_daily_rate_cents: number; max_daily_rate_cents: number; min_photos_checkout: number; description?: string | null; hours_per_day?: number; includes?: string[]; client_provides?: string[] }) {
   if (input.max_daily_rate_cents < input.min_daily_rate_cents) throw unprocessable('invalid_range', 'O valor máximo da diária não pode ser menor que o mínimo');
   return inTransaction(ctx.sql, async (tx) => {
     if ((await tx`SELECT 1 FROM service_categories WHERE slug = ${input.slug}`)[0]) throw conflict('slug_in_use', 'Já existe um serviço com este código');
     const r = await tx`
-      INSERT INTO service_categories (slug, name, min_daily_rate_cents, max_daily_rate_cents, min_photos_checkout)
-      VALUES (${input.slug}, ${input.name}, ${input.min_daily_rate_cents}, ${input.max_daily_rate_cents}, ${input.min_photos_checkout}) RETURNING id`;
+      INSERT INTO service_categories (slug, name, min_daily_rate_cents, max_daily_rate_cents, min_photos_checkout, description, hours_per_day, includes, client_provides)
+      VALUES (${input.slug}, ${input.name}, ${input.min_daily_rate_cents}, ${input.max_daily_rate_cents}, ${input.min_photos_checkout}, ${input.description ?? null}, ${input.hours_per_day ?? 8},
+              ${tx.json((input.includes ?? []) as never)}, ${tx.json((input.client_provides ?? []) as never)}) RETURNING id`;
     await audit(tx, admin.id, 'category.created', 'service_categories', r[0]!.id as string, null, input);
     return { slug: input.slug };
+  });
+}
+
+// ------------------------------------------------------------------ plataforma: feriados
+const UFS = new Set(['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO']);
+
+/** Feriados de um ano: os nacionais (calculados) e os cadastrados pela operação, em ordem de data. */
+export async function adminHolidays(ctx: Ctx, year: number) {
+  const custom = await ctx.sql`
+    SELECT id, day::text AS day, name, uf FROM holidays WHERE day >= ${`${year}-01-01`}::date AND day <= ${`${year}-12-31`}::date ORDER BY day, uf NULLS FIRST`;
+  const items = [
+    ...nationalHolidays(year).map((h) => ({ id: null as string | null, day: h.day, name: h.name, uf: null as string | null, source: 'national' as const })),
+    ...custom.map((h) => ({ id: h.id as string, day: h.day as string, name: h.name as string, uf: (h.uf as string | null) ?? null, source: 'custom' as const })),
+  ];
+  return items.sort((a, b) => a.day.localeCompare(b.day) || (a.uf ?? '').localeCompare(b.uf ?? ''));
+}
+
+export async function createHoliday(ctx: Ctx, admin: AuthUser, input: { day: string; name: string; uf?: string | null }) {
+  let info;
+  try { info = dayInfo(input.day); } catch { throw unprocessable('invalid_day', 'Data inválida'); }
+  const uf = input.uf ? input.uf.toUpperCase() : null;
+  if (uf && !UFS.has(uf)) throw unprocessable('invalid_uf', 'Estado inválido');
+  if (info.holiday) throw conflict('already_national', `Este dia já é feriado nacional (${info.holiday}).`);
+  return inTransaction(ctx.sql, async (tx) => {
+    if ((await tx`SELECT 1 FROM holidays WHERE day = ${input.day}::date AND coalesce(uf, '') = ${uf ?? ''}`)[0]) {
+      throw conflict('holiday_exists', 'Já existe um feriado cadastrado nesta data para este estado.');
+    }
+    const r = await tx`INSERT INTO holidays (day, name, uf, created_by) VALUES (${input.day}::date, ${input.name}, ${uf}, ${admin.id}) RETURNING id`;
+    await audit(tx, admin.id, 'holiday.created', 'holidays', r[0]!.id as string, null, { day: input.day, name: input.name, uf });
+    return { id: r[0]!.id as string, day: input.day, name: input.name, uf };
+  });
+}
+
+export async function deleteHoliday(ctx: Ctx, admin: AuthUser, id: string) {
+  await inTransaction(ctx.sql, async (tx) => {
+    const r = await tx`DELETE FROM holidays WHERE id = ${id} RETURNING day::text AS day, name, uf`;
+    if (!r[0]) throw notFound('Feriado');
+    await audit(tx, admin.id, 'holiday.deleted', 'holidays', id, { day: r[0].day, name: r[0].name, uf: r[0].uf }, null);
   });
 }
 

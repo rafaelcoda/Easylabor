@@ -5,7 +5,7 @@ import type { Sql } from '../db';
 export interface SettingDef {
   key: string;
   field: keyof Pick<Config,
-    'clientFeeBps' | 'commissionBps' | 'advanceFeeBps' | 'acceptDeadlineMinutes' | 'acceptDeadlineShortMinutes' | 'maxResendAttempts' |
+    'clientFeeBps' | 'commissionBps' | 'advanceFeeBps' | 'saturdaySurchargeBps' | 'holidaySurchargeBps' | 'acceptDeadlineMinutes' | 'acceptDeadlineShortMinutes' | 'maxResendAttempts' |
     'pixExpiryMinutes' | 'lateAlertMinutes' | 'noShowMinutes' | 'checkInRadiusMeters' | 'autoApproveHours' | 'payoutDelayHours'>;
   label: string;
   help: string;
@@ -20,6 +20,8 @@ export const SETTINGS: SettingDef[] = [
   { key: 'client_fee_bps', field: 'clientFeeBps', label: 'Taxa de serviço do cliente', help: 'Somada à diária. Vale só para pedidos novos.', unit: 'bps', min: 0, max: 3000, group: 'Taxas' },
   { key: 'commission_bps', field: 'commissionBps', label: 'Comissão da plataforma', help: 'Descontada do profissional. Vale só para pedidos novos.', unit: 'bps', min: 0, max: 5000, group: 'Taxas' },
   { key: 'advance_fee_bps', field: 'advanceFeeBps', label: 'Taxa de antecipação', help: 'Cobrada do profissional que antecipa o repasse.', unit: 'bps', min: 0, max: 2000, group: 'Taxas' },
+  { key: 'saturday_surcharge_bps', field: 'saturdaySurchargeBps', label: 'Adicional de sábado', help: 'Somado à diária do profissional nos sábados (menos nos feriados). Vale para pedidos novos; 0 desliga o adicional.', unit: 'bps', min: 0, max: 20000, group: 'Taxas' },
+  { key: 'holiday_surcharge_bps', field: 'holidaySurchargeBps', label: 'Adicional de domingo e feriado', help: 'Somado à diária do profissional nos domingos e feriados (nacionais e os cadastrados em Feriados). Vale para pedidos novos; 0 desliga o adicional.', unit: 'bps', min: 0, max: 20000, group: 'Taxas' },
   { key: 'accept_deadline_minutes', field: 'acceptDeadlineMinutes', label: 'Prazo para aceitar', help: 'Tempo que o profissional tem para aceitar um pedido.', unit: 'minutos', min: 1, max: 120, group: 'Prazos' },
   { key: 'accept_deadline_short_minutes', field: 'acceptDeadlineShortMinutes', label: 'Prazo para aceitar (serviço em breve)', help: 'Usado quando o serviço começa em menos de 2 horas. Não pode passar do prazo normal.', unit: 'minutos', min: 1, max: 60, group: 'Prazos' },
   { key: 'pix_expiry_minutes', field: 'pixExpiryMinutes', label: 'Validade do Pix', help: 'Tempo para o cliente pagar antes do pedido expirar.', unit: 'minutos', min: 5, max: 240, group: 'Prazos' },

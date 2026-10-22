@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { PhotoGrid } from '../../components/PhotoGrid';
 import { Back, Button, Card, ErrorText, Loading, Muted, Screen, StatusBadge, Title } from '../../components/ui';
-import { PAYMENT_STATUS_LABEL, categoryName, errorMessage, eventLabel, formatBRL, type ActionName, type Booking } from '../../lib/client';
+import { PAYMENT_STATUS_LABEL, categoryName, dayPriceNote, errorMessage, eventLabel, formatBRL, type ActionName, type Booking } from '../../lib/client';
 import { dateBR, timeSP } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { useLoad } from '../../lib/useLoad';
@@ -80,6 +80,7 @@ export default function PedidoDetalhe() {
         ) : (
           <Text style={{ fontWeight: '800', fontSize: 18 }}>Total {formatBRL(x.amounts.total_cents)}</Text>
         )}
+        {dayPriceNote(x.pricing.day_kind, x.pricing.multiplier_bps) && <Muted>Diária com adicional: {dayPriceNote(x.pricing.day_kind, x.pricing.multiplier_bps)}</Muted>}
         {x.payment && !isPro && <Muted>Pagamento: {x.payment.status === 'pending' ? 'ainda não disponível nesta versão' : (PAYMENT_STATUS_LABEL[x.payment.status] ?? x.payment.status)}</Muted>}
       </Card>
       {x.photos.length > 0 && (

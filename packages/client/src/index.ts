@@ -12,6 +12,9 @@ export type BookingStatus =
 
 export type AdminLevel = 'owner' | 'operator';
 
+/** Tipo do dia de serviço: define o adicional sobre a diária. */
+export type DayKind = 'weekday' | 'saturday' | 'sunday_holiday';
+
 export interface Me {
   registered: boolean;
   id: string;
@@ -32,6 +35,14 @@ export interface Category {
   max_daily_rate_cents: number;
   min_photos_checkout: number;
   checklist: string[];
+  /** Texto curto do serviço. */
+  description: string | null;
+  /** Horas que a diária cobre. */
+  hours_per_day: number;
+  /** O que vem incluso na diária. */
+  includes: string[];
+  /** O que fica por conta do cliente (materiais, equipamentos). */
+  client_provides: string[];
 }
 
 export interface Address {
@@ -57,7 +68,13 @@ export interface ProfessionalResult {
   name: string;
   photo_url: string | null;
   category: string;
+  /** Valor cobrado no dia pesquisado (já com o adicional de sábado, domingo ou feriado). */
   daily_rate_cents: number;
+  /** Diária cadastrada pelo profissional (dia útil). */
+  base_rate_cents: number;
+  day_kind: DayKind;
+  /** 10000 = ×1,00; 12500 = ×1,25 (adicional do dia). */
+  multiplier_bps: number;
   rating_avg: number;
   rating_count: number;
   completed_count: number;
@@ -73,6 +90,13 @@ export interface Quote {
   commissionCents: number;
   professionalNetCents: number;
   currency: 'BRL';
+  /** Diária cadastrada pelo profissional (dia útil); dailyRateCents já inclui o adicional do dia. */
+  baseRateCents: number;
+  dayKind: DayKind;
+  /** 10000 = ×1,00; 12500 = ×1,25. */
+  multiplierBps: number;
+  /** Nome do feriado, quando o dia é um. */
+  holiday?: string;
 }
 
 export interface Booking {
@@ -86,6 +110,8 @@ export interface Booking {
   ends_at: string;
   description: string;
   amounts: { daily_rate_cents: number; client_fee_cents: number; total_cents: number; commission_cents: number; professional_net_cents: number };
+  /** Como a diária cobrada foi composta: a base do profissional e o adicional do dia. */
+  pricing: { base_rate_cents: number; day_kind: DayKind; multiplier_bps: number };
   district: string | null;
   address: (Omit<Address, 'id' | 'label' | 'zip'>) | null;
   accept_deadline_at: string | null;
@@ -239,6 +265,18 @@ export interface PlatformOverview {
 }
 export interface AdminCategory {
   slug: string; name: string; min_daily_rate_cents: number; max_daily_rate_cents: number; min_photos_checkout: number; active: boolean; professionals: number;
+  description: string | null; hours_per_day: number; includes: string[]; client_provides: string[];
+}
+/** Feriado do ano: os nacionais vêm calculados (id nulo, não se apagam); os demais foram cadastrados pela operação. */
+export interface Holiday { id: string | null; day: string; name: string; uf: string | null; source: 'national' | 'custom' }
+
+/** Uma regra ou garantia em texto, gerada da configuração em vigor. */
+export interface PolicyItem { id: string; title: string; text: string }
+export interface PolicySummary {
+  items: PolicyItem[];
+  /** Adicionais de fim de semana, em percentual (25 = +25%). */
+  dayPricing: { saturdayPct: number; holidayPct: number };
+  paymentsEnabled: boolean;
 }
 export interface AdminSetting {
   key: string; label: string; help: string; unit: 'bps' | 'minutos' | 'horas' | 'metros' | 'tentativas'; group: 'Taxas' | 'Prazos' | 'Regras';
@@ -272,7 +310,24 @@ export type SyncStatus = 'queued' | 'running' | 'partial' | 'ok' | 'error';
 export interface SyncRun {
   id: string; trigger: 'schedule' | 'manual'; status: SyncStatus; run_date: string; attempt: number; pages: number; fetched: number; created: number;
   updated: number; unchanged: number; missing: number; pagination: string | null; error: string | null; requested_by_name: string | null;
+  /** Quantos colaboradores se espera ler, e de onde vem esse número (api = informado pela Easy365; previous = estimativa pela última carga). */
+  expected_total: number | null; expected_source: 'api' | 'previous' | null;
+  /** 0 a 100. null quando o total esperado é desconhecido. Só chega a 100 quando a carga termina. */
+  percent: number | null;
+  /** full = leu todos os colaboradores; incremental = só os criados desde a última carga, conferidos pelas estatísticas. */
+  mode: 'full' | 'incremental'; mode_reason: string | null;
+  /** Quantas ocorrências o log tem para esta carga. */
+  error_count: number; warning_count: number;
   created_at: string; started_at: string | null; finished_at: string | null;
+}
+
+/** Uma ocorrência do log da carga: erro que a derrubou ou aviso de algo que não impediu a carga. */
+export interface SyncErrorLog {
+  id: string; seq: number; run_id: string; occurred_at: string; level: 'error' | 'warning';
+  /** login | stats | list | write | finish | sync */
+  step: string; code: string; message: string; http_status: number | null; request_path: string | null;
+  page: number | null; cursor: string | null; attempt: number | null; mode: string | null; elapsed_ms: number | null;
+  details: { snippet?: string; stack?: string; name?: string; [k: string]: unknown };
 }
 export interface CollaboratorList {
   total: number;
@@ -289,6 +344,47 @@ export const COLLABORATOR_STATUS_LABEL: Record<string, string> = {
 };
 export const SYNC_STATUS_LABEL: Record<SyncStatus, string> = { queued: 'Na fila', running: 'Em andamento', partial: 'Em andamento (continua na próxima rodada)', ok: 'Concluída', error: 'Com erro' };
 
+export const DAY_KIND_LABEL: Record<DayKind, string> = { weekday: 'Dia útil', saturday: 'Sábado', sunday_holiday: 'Domingo ou feriado' };
+
+/** Nota curta sobre o adicional do dia ("Sábado · +25%"); nulo em dia útil ou sem adicional. */
+export function dayPriceNote(kind: DayKind, multiplierBps: number): string | null {
+  const extra = (multiplierBps - 10_000) / 100;
+  if (kind === 'weekday' || extra <= 0) return null;
+  return `${DAY_KIND_LABEL[kind]} · +${Number.isInteger(extra) ? extra : extra.toFixed(1).replace('.', ',')}%`;
+}
+
+/** Rótulo do adicional ("Adicional de sábado (+25%)", "Adicional de feriado (Finados, +50%)"); nulo sem adicional. */
+export function dayExtraLabel(kind: DayKind, multiplierBps: number, holiday?: string): string | null {
+  const note = dayPriceNote(kind, multiplierBps);
+  if (!note) return null;
+  const pct = note.slice(note.lastIndexOf('+'));
+  if (kind === 'saturday') return `Adicional de sábado (${pct})`;
+  return holiday ? `Adicional de feriado (${holiday}, ${pct})` : `Adicional de domingo (${pct})`;
+}
+
+export const SYNC_STEP_LABEL: Record<string, string> = {
+  login: 'Login', stats: 'Estatísticas', list: 'Leitura de página', write: 'Gravação no banco', finish: 'Conferência final', sync: 'Carga',
+};
+const SYNC_CODE_LABEL: Record<string, string> = {
+  timeout: 'Tempo esgotado', network: 'Falha de rede', invalid_json: 'Resposta que não é JSON', unexpected_shape: 'Resposta em formato inesperado',
+  no_token: 'Login sem token', not_configured: 'Credenciais ausentes', no_cursor: 'Cursor da próxima página não encontrado', repeated_cursor: 'Cursor repetido',
+  max_pages: 'Limite de páginas', empty_list: 'Lista vazia', below_half: 'Menos da metade dos colaboradores', stale: 'Carga travada',
+  token_refreshed: 'Token renovado', stats_changed: 'Estatísticas mudaram', unexpected: 'Erro inesperado',
+};
+/** Nome legível do código de uma ocorrência ("http_401" vira "HTTP 401"). */
+export const syncCodeLabel = (code: string) => SYNC_CODE_LABEL[code] ?? (/^http_(\d{3})$/.test(code) ? `HTTP ${code.slice(5)}` : code);
+
+/** O log em texto simples, uma linha por ocorrência, para copiar e enviar a quem vai investigar. Já vem sem segredos. */
+export function formatSyncLog(items: SyncErrorLog[]): string {
+  const when = (iso: string) => new Date(Date.parse(iso) - 3 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ').replace(/^(\d{4})-(\d{2})-(\d{2})/, '$3/$2/$1');
+  return items.map((e) => [
+    when(e.occurred_at), e.level === 'error' ? 'ERRO' : 'AVISO', SYNC_STEP_LABEL[e.step] ?? e.step, e.code, e.message,
+    e.request_path ?? '', e.http_status ? `HTTP ${e.http_status}` : '', e.page ? `página ${e.page}` : '', e.cursor ? `cursor ${e.cursor}` : '',
+    `carga ${e.run_id.slice(0, 8)}`, e.attempt ? `tentativa ${e.attempt}` : '', e.mode === 'incremental' ? 'incremental' : e.mode === 'full' ? 'completa' : '',
+    e.details.snippet ? `resposta: ${e.details.snippet}` : '',
+  ].filter(Boolean).join(' | ')).join('\n');
+}
+
 export const KYC_LABEL: Record<string, string> = { pending: 'Aguardando verificação', in_review: 'Em análise', approved: 'Aprovado', rejected: 'Reprovado', incomplete: 'Cadastro incompleto' };
 export const ACCOUNT_STATUS_LABEL: Record<AccountStatus, string> = { active: 'Ativa', suspended: 'Suspensa', deleted: 'Excluída' };
 export const STRIKE_KIND_LABEL: Record<string, string> = { cancellation: 'Cancelamento', no_show: 'Ausência', conduct: 'Conduta' };
@@ -300,7 +396,7 @@ export const AUDIT_LABEL: Record<string, string> = {
   'team.deactivated': 'Acesso desativado', 'team.reactivated': 'Acesso reativado',
   'collaborator.linked': 'Colaborador convidado (celular informado)', 'collaborator.unlinked': 'Convite de colaborador cancelado',
   'collaborator.auto_linked': 'Vínculo automático no cadastro do profissional', 'collaborator.auto_hidden': 'Ocultado da busca: colaborador desligado ou fora da base', 'collaborators.sync_requested': 'Carga de colaboradores solicitada',
-  'category.created': 'Serviço criado', 'category.updated': 'Serviço alterado', 'config.updated': 'Parâmetro alterado', 'config.reset': 'Parâmetro restaurado ao padrão',
+  'category.created': 'Serviço criado', 'category.updated': 'Serviço alterado', 'holiday.created': 'Feriado cadastrado', 'holiday.deleted': 'Feriado removido', 'config.updated': 'Parâmetro alterado', 'config.reset': 'Parâmetro restaurado ao padrão',
 };
 export const auditLabel = (action: string) => AUDIT_LABEL[action] ?? action;
 
@@ -383,7 +479,11 @@ export function createClient(opts: ClientOptions) {
     deleteAddress: (id: string) => call<void>('DELETE', `/v1/client/addresses/${id}`),
     search: (p: { category: string; date: string; address_id?: string; lat?: number; lng?: number; limit?: number }) =>
       call<{ items: ProfessionalResult[] }>('GET', `/v1/search/professionals${qs(p)}`).then((r) => r.items),
-    quote: (professional_id: string, category: string) => call<Quote>('POST', '/v1/bookings/quote', { professional_id, category }),
+    /** Com `date`, o orçamento já vem com o adicional de sábado, domingo ou feriado (`address_id` conta para feriados estaduais). */
+    quote: (professional_id: string, category: string, opts: { date?: string; address_id?: string } = {}) =>
+      call<Quote>('POST', '/v1/bookings/quote', { professional_id, category, ...opts }),
+    /** Regras e garantias em texto (pública). */
+    policies: () => call<PolicySummary>('GET', '/v1/policies'),
     createBooking: (b: NewBooking) => call<Booking>('POST', '/v1/bookings', b),
     bookings: (status?: BookingStatus) => call<{ items: Booking[] }>('GET', `/v1/bookings${qs({ status })}`).then((r) => r.items),
     booking: (id: string) => call<Booking>('GET', `/v1/bookings/${id}`),
@@ -418,9 +518,13 @@ export function createClient(opts: ClientOptions) {
     reactivateUser: (id: string, reason?: string) => call<{ id: string; status: AccountStatus }>('POST', `/v1/admin/users/${id}/reactivate`, { reason }),
     platformOverview: (days = 30) => call<PlatformOverview>('GET', `/v1/admin/platform/overview${qs({ days })}`),
     adminCategories: () => call<{ items: AdminCategory[] }>('GET', '/v1/admin/categories').then((r) => r.items),
-    updateCategory: (slug: string, patch: Partial<Pick<AdminCategory, 'name' | 'min_daily_rate_cents' | 'max_daily_rate_cents' | 'min_photos_checkout' | 'active'>>) =>
+    updateCategory: (slug: string, patch: Partial<Pick<AdminCategory, 'name' | 'min_daily_rate_cents' | 'max_daily_rate_cents' | 'min_photos_checkout' | 'active' | 'description' | 'hours_per_day' | 'includes' | 'client_provides'>>) =>
       call<{ slug: string }>('PUT', `/v1/admin/categories/${slug}`, patch),
-    createCategory: (c: { slug: string; name: string; min_daily_rate_cents: number; max_daily_rate_cents: number; min_photos_checkout: number }) => call<{ slug: string }>('POST', '/v1/admin/categories', c),
+    createCategory: (c: { slug: string; name: string; min_daily_rate_cents: number; max_daily_rate_cents: number; min_photos_checkout: number; description?: string | null; hours_per_day?: number; includes?: string[]; client_provides?: string[] }) =>
+      call<{ slug: string }>('POST', '/v1/admin/categories', c),
+    adminHolidays: (year?: number) => call<{ year: number; items: Holiday[] }>('GET', `/v1/admin/holidays${qs({ year })}`),
+    createHoliday: (h: { day: string; name: string; uf?: string | null }) => call<{ id: string; day: string; name: string; uf: string | null }>('POST', '/v1/admin/holidays', h),
+    deleteHoliday: (id: string) => call<void>('DELETE', `/v1/admin/holidays/${id}`),
     adminConfig: () => call<{ items: AdminSetting[] }>('GET', '/v1/admin/config').then((r) => r.items),
     setConfigValue: (key: string, value: number) => call<{ key: string; value: number }>('PUT', `/v1/admin/config/${key}`, { value }),
     resetConfigValue: (key: string) => call<{ key: string; value: number }>('DELETE', `/v1/admin/config/${key}`),
@@ -429,7 +533,11 @@ export function createClient(opts: ClientOptions) {
     adminCollaborators: (p: { q?: string; status?: string; contract?: string; view?: CollaboratorView; limit?: number; offset?: number } = {}) =>
       call<CollaboratorList>('GET', `/v1/admin/collaborators${qs(p)}`),
     collaboratorSyncRuns: () => call<{ items: SyncRun[] }>('GET', '/v1/admin/collaborators/sync-runs').then((r) => r.items),
-    requestCollaboratorSync: () => call<{ id: string; status: 'queued' }>('POST', '/v1/admin/collaborators/sync', {}),
+    /** Log de erros e avisos da carga (do mais recente para o mais antigo), opcionalmente de uma carga só. */
+    collaboratorSyncErrors: (p: { run?: string; level?: 'error' | 'warning'; limit?: number } = {}) =>
+      call<{ items: SyncErrorLog[] }>('GET', `/v1/admin/collaborators/sync-errors${qs(p)}`).then((r) => r.items),
+    /** `full = true` força a leitura completa ("Recarregar tudo"); sem isso a carga escolhe sozinha entre incremental e completa. */
+    requestCollaboratorSync: (full = false) => call<{ id: string; status: 'queued' }>('POST', '/v1/admin/collaborators/sync', { full }),
     linkCollaborator: (id: string, phone: string) => call<{ id: string; state: LinkState; phone: string | null }>('PUT', `/v1/admin/collaborators/${id}/link`, { phone }),
     unlinkCollaborator: (id: string) => call<void>('DELETE', `/v1/admin/collaborators/${id}/link`),
     adminTeam: () => call<TeamOverview>('GET', '/v1/admin/team'),

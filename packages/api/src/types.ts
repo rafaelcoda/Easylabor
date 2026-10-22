@@ -38,6 +38,8 @@ export interface Deps {
   corsOrigins?: string[];
   /** Cliente da API Easy365 (carga diária de colaboradores). Ausente = integração não configurada. */
   easy365?: Easy365Client;
+  /** Pagamento online ativo? Sem isso, as políticas publicadas não prometem retenção do valor. Padrão: não. */
+  paymentsEnabled?: boolean;
   /** Lê os parâmetros alterados no painel (tabela config_settings) a cada requisição. Ligado em produção. */
   dbConfig?: boolean;
   /** Confere no armazenamento do Supabase se as fotos do check-out foram mesmo enviadas. Ligado em produção. */
@@ -54,4 +56,6 @@ export interface Ctx {
   verifyPhotoUploads: boolean;
   /** Cliente da API Easy365 (carga diária de colaboradores). Ausente = integração não configurada. */
   easy365?: Easy365Client;
+  /** Pagamento online ativo? (padrão: não) */
+  paymentsEnabled?: boolean;
 }

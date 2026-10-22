@@ -33,6 +33,7 @@ describe('acesso', () => {
       ['GET', '/v1/admin/platform/overview'], ['GET', '/v1/admin/categories'], ['GET', '/v1/admin/config'], ['GET', '/v1/admin/audit'],
       ['POST', `/v1/admin/users/${w.pro}/suspend`], ['POST', `/v1/admin/users/${w.pro}/reactivate`], ['PUT', `/v1/admin/professionals/${w.pro}/visible`],
       ['PUT', '/v1/admin/config/client_fee_bps'], ['DELETE', '/v1/admin/config/client_fee_bps'], ['PUT', '/v1/admin/categories/pintor'], ['POST', '/v1/admin/categories'],
+      ['GET', '/v1/admin/holidays'], ['POST', '/v1/admin/holidays'], ['DELETE', `/v1/admin/holidays/${w.pro}`],
     ];
     for (const [m, path] of routes) {
       const body = m === 'GET' || m === 'DELETE' ? undefined : {};
@@ -248,9 +249,11 @@ describe('gestão da plataforma: serviços', () => {
 describe('gestão da plataforma: parâmetros', () => {
   const quote = (a: ReturnType<typeof makeApp>) => call(a, 'POST', '/v1/bookings/quote', w.client, { professional_id: w.pro, category: 'pintor' });
 
-  it('lista os 12 parâmetros com padrão, limites e origem do valor', async () => {
+  it('lista os 14 parâmetros com padrão, limites e origem do valor', async () => {
     const items = (await get('/v1/admin/config')).json.items;
-    expect(items).toHaveLength(12);
+    expect(items).toHaveLength(14);
+    expect(items.find((i: any) => i.key === 'saturday_surcharge_bps')).toMatchObject({ default: 2500, value: 2500, min: 0, max: 20000, unit: 'bps', group: 'Taxas' });
+    expect(items.find((i: any) => i.key === 'holiday_surcharge_bps')).toMatchObject({ default: 5000, value: 5000, min: 0, max: 20000 });
     expect(items.find((i: any) => i.key === 'client_fee_bps')).toMatchObject({ default: 500, value: 500, custom: false, min: 0, max: 3000, unit: 'bps', group: 'Taxas', updated_by_name: null });
     expect(items.find((i: any) => i.key === 'no_show_minutes')).toMatchObject({ default: 60, unit: 'minutos', group: 'Prazos' });
   });

@@ -10,13 +10,13 @@ Documentação de produto: PRD, especificação técnica, protótipo e guia de e
 
 | Parte | Situação |
 | --- | --- |
-| `packages/core` | Regras de negócio puras em TypeScript: preço, antecipação, máquina de estados do pedido, cancelamento e no-show, check-in por GPS, ranking, ledger em partidas dobradas, prazos. **44 testes passando.** |
+| `packages/core` | Regras de negócio puras em TypeScript: preço, antecipação, máquina de estados do pedido, cancelamento e no-show, check-in por GPS, ranking, ledger em partidas dobradas, prazos. **60 testes passando.** |
 | `db/migrations` | Esquema PostgreSQL + PostGIS com as 27 tabelas da especificação, travas de integridade (horários sobrepostos, ledger balanceado, tabelas só de inserção). **15 testes SQL passando.** |
 | Banco na nuvem | Projeto **EasyLabor** no Supabase (região São Paulo, `sa-east-1`) com o esquema, o RLS e o seed aplicados. Ver seção abaixo. |
-| `packages/client` | Cliente tipado da API, compartilhado pelo app e pelo painel. **16 testes passando.** |
+| `packages/client` | Cliente tipado da API, compartilhado pelo app e pelo painel. **18 testes passando.** |
 | `apps/panel` | Painel web da operação (Next.js). Compila. |
 | `apps/mobile` | App em Expo (cliente e profissional). Tipos ok e empacotamento Android ok; **não testado em aparelho**. |
-| `packages/api` | API em TypeScript (Hono + PostgreSQL): busca, cotação, pedido completo até o repasse, cancelamento. **177 testes de integração passando** contra um PostgreSQL real (inclui a função da Netlify). |
+| `packages/api` | API em TypeScript (Hono + PostgreSQL): busca, cotação, pedido completo até o repasse, cancelamento. **260 testes de integração passando** contra um PostgreSQL real (inclui a função da Netlify). |
 | `netlify/` | Função que expõe a API na Netlify (`handler.ts` + `functions/api.mts`). Site `easylabor-api` ligado ao GitHub. |
 
 
@@ -113,10 +113,13 @@ pessoas): fica em `view=base` e só mostra quem ainda pode ser convidado (ativo,
 verificado por SMS e a Easy365 não devolve telefone; por isso o passo é o **convite** (a operação informa o celular).
 
 **Carga diária de colaboradores (Easy365/Protheus):** a função agendada (`jobs`, a cada 5 min) chama a API Easy365 (`GET /collaborators`)
-e grava em `collaborators` (um registro por colaborador, chave `external_id`). Autenticação: `POST /auth/login` com `id` e `secret`
-gera o Bearer (o cliente renova sozinho e tenta de novo uma vez se receber 401); com só `EASY365_API_KEY` envia `X-Api-Key`.
-Variáveis do Netlify (site da API, **secretas**): `EASY365_CLIENT_ID`, `EASY365_CLIENT_SECRET` (ou `EASY365_API_KEY`) e, se preciso,
-`EASY365_API_URL` (padrão `https://easy365-api.fly.dev`). Sem elas a integração fica desligada e o painel avisa.
+e grava em `collaborators` (um registro por colaborador, chave `external_id`). Autenticação: nas rotas de colaboradores a documentação da Easy365 declara **só o login de pessoa** (`POST /auth/login`, onde `id` é o **CPF**
+do colaborador e `secret` a senha dele, gerando um Bearer que expira e é renovado sozinho). A chave de API (`X-Api-Key`, de uma credencial do tipo
+API) é aceita em outras 25 rotas (GED, MV) e **não** nas de colaboradores; fica como alternativa para quando a Easy365 a liberar. Por isso o cliente
+usa o login primeiro e, se ele for recusado (401/403) e houver chave, passa a usá-la (aviso `login_rejected` no log). Variáveis do Netlify (site
+da API, **secretas**): `EASY365_CLIENT_ID` (CPF) com `EASY365_CLIENT_SECRET`, e/ou `EASY365_API_KEY`; `EASY365_API_URL` é opcional (padrão
+`https://easy365-api.fly.dev`). Sem elas a integração fica desligada e o painel avisa. Credencial recusada (401/403) **não é repetida no mesmo
+dia** pela carga automática (para não bloquear o acesso); depois de corrigir, use "Sincronizar agora".
 Regras: começa depois das 03h de São Paulo e faz uma carga bem-sucedida por dia (até 5 tentativas, 15 min de espera após erro);
 cada rodada tem 20 s de limite e, se não terminar, fica **parcial** com o cursor salvo e continua na rodada seguinte; "Sincronizar
 agora" no painel entra na fila. Só grava o que mudou (`payload_hash`). Quem deixa de vir na API recebe `missing_since`; travas:
@@ -126,6 +129,49 @@ lista vazia, ou menos da metade dos conhecidos, é erro e não marca ninguém. S
 operação informa o celular do colaborador (`PUT /v1/admin/collaborators/:id/link`); ao se cadastrar como profissional com esse
 celular o vínculo é automático. Desligado ou fora da base não vincula, e um profissional vinculado que for desligado some da busca
 (registro `collaborator.auto_hidden`). Migração `0007_collaborators.sql` (já aplicada no Supabase).
+
+**Carga incremental:** a Easy365 só filtra por **data de criação** (`startCreatedAt`); não há filtro nem ordenação por alteração. Por
+isso a leitura é em duas partes. (1) A gravação já era incremental: cada colaborador tem um resumo (`payload_hash`) e só é regravado
+se mudou. (2) A leitura agora também: no dia a dia a carga **incremental** busca só os criados desde a última carga (com folga de 1
+dia) e confere em `GET /collaborators/stats` se o total e a contagem por situação são os da carga anterior mais os novos; se forem,
+terminou (2 ou 3 chamadas em vez de ler tudo). Se não forem (alguém desligado, afastado, removido), a incremental fecha e a carga
+**completa** roda em seguida, no mesmo dia. Também lê tudo: na primeira carga, **uma vez por semana** (conferência: pega edições que
+não mudam contagem, como cargo, contrato e turno, em colaboradores antigos), quando o total diminuiu, quando a carga anterior falhou,
+quando a API não informa estatísticas, sem referência anterior, e quando o operador pede **"Recarregar tudo"**. A incremental nunca
+marca ninguém como ausente (isso só a completa faz) e a mudança em quem foi criado recentemente é pega já na incremental. Cada
+execução registra `mode`, `mode_reason` e `stats_snapshot` em `sync_runs`. Migração `0009_sync_incremental.sql` (já aplicada).
+Página cheia sem cursor: se o total das estatísticas já foi lido, é o fim legítimo; sem como provar, a carga completa para com erro.
+
+**Preço por tipo de dia, garantias e "o que está incluso"** (migração `0011_service_info_day_pricing.sql`, já aplicada):
+- *Adicional por dia.* A diária que o profissional cadastra é a de **dia útil**. Sábado ganha um adicional (padrão **+25%**) e domingo e feriado outro (padrão **+50%**),
+  editáveis em Plataforma → Parâmetros (`saturday_surcharge_bps`, `holiday_surcharge_bps`; 0 desliga). Taxa de serviço e comissão incidem sobre o valor com adicional. O pedido
+  grava a diária base, o tipo do dia e o multiplicador (`base_rate_cents`, `day_kind`, `rate_multiplier_bps`), então mudar o parâmetro depois não altera pedidos que já existem, e o
+  reenvio a outro profissional compara valores do mesmo dia. `daily_rate_cents` continua sendo o valor cobrado, por isso ledger, comissão e estornos não mudaram.
+- *Feriados.* Os nacionais são calculados no núcleo (`dayKind.ts`: fixos e Sexta-feira Santa pela Páscoa). Estaduais, municipais e pontos facultativos (Carnaval, Corpus Christi) são
+  cadastrados em Plataforma → Feriados (tabela `holidays`; `uf` vazia vale para todo o Brasil; só o administrador cadastra; fica na auditoria). A busca e o orçamento usam o estado do endereço.
+  `POST /v1/bookings/quote` aceita `date` e `address_id` e devolve `baseRateCents`, `dayKind`, `multiplierBps` e `holiday`; a busca devolve `base_rate_cents`, `day_kind` e `multiplier_bps`.
+- *Garantias.* `GET /v1/policies` (pública) devolve as regras em texto, geradas da configuração em vigor (`policies.ts`): cancelamento, falta do profissional, reenvio, prova do serviço,
+  cliente ausente e adicionais. **Só descreve o que o sistema faz hoje** (não há troca de profissional depois de aceito, e "pagamento protegido" só aparece com `PAYMENTS_ENABLED=true`).
+- *O que está incluso.* Cada serviço tem descrição, jornada da diária (`hours_per_day`, padrão 8), lista "incluso" e lista "por conta do cliente", editáveis em Plataforma → Serviços e
+  entregues por `GET /v1/categories`. O app mostra esses blocos e as garantias na tela de solicitar.
+
+**Log de erros da carga:** toda falha e todo aviso da carga é gravado em `sync_errors` (90 dias; migração `0010_sync_errors.sql`, já aplicada) e
+sai também no log do Netlify, uma linha JSON por ocorrência (`evt: "collaborator_sync"`, com carga, etapa, código, página, tentativa e modo).
+Cada registro tem etapa (`login`, `stats`, `list`, `write`, `finish`, `sync`), código (`http_401`, `timeout`, `network`, `invalid_json`,
+`no_cursor`, `repeated_cursor`, `empty_list`, `below_half`, `stale`, `unexpected`...), status HTTP, caminho chamado, página, cursor,
+tentativa, modo, tempo até ali e detalhes (trecho curto da resposta da API; nome e começo da pilha nos erros inesperados). Avisos
+(`level = warning`) são o que não impediu a carga: estatísticas fora do ar, token renovado, estatísticas que mudaram além dos novos.
+**Nada sensível é gravado:** tudo passa por `redact()` (Bearer, JWT, strings de conexão, valores de senha/segredo/token/chave, CPF,
+e-mail e os segredos da própria integração, apagados literalmente), e o corpo bruto das respostas nunca é guardado. Registrar não pode
+derrubar a carga (falha ao gravar o log só gera uma linha no Netlify). `GET /v1/admin/collaborators/sync-errors?run=&level=&limit=`
+(equipe). No painel: Plataforma → Integrações → "Log de erros", com detalhes por ocorrência, filtro por carga e "Copiar log".
+
+**Andamento da carga em tempo real:** `sync_runs` guarda o total esperado (`expected_total`) e sua origem (`api` ou `previous`). No início
+da carga a API pergunta o total à Easy365 (`GET /collaborators/stats`, lido de `total` ou da soma por situação); se ela não informar,
+usa o total da última carga concluída (estimativa); sem nenhum dos dois não há percentual, só o contador de lidos. O percentual é
+`lidos / esperado`, no máximo 99 até a carga terminar de verdade (então vira 100), e é gravado página a página (100 colaboradores por
+página). No painel (Plataforma → Integrações) o cartão da carga atualiza a cada 2 s enquanto há carga em andamento, mostra barra, "X de
+Y", tempo decorrido e, na fila ou pausada, a contagem até a próxima rodada de 5 minutos. Migração `0008_sync_progress.sql` (já aplicada).
 
 **Equipe da operação:** `users.admin_level` define dois níveis para `role = 'admin'`: **owner** (Administrador: tudo, inclusive equipe,
 serviços e parâmetros) e **operator** (Operador: rotina; consulta tudo, verifica cadastros, suspende contas e oculta da busca). Admin
