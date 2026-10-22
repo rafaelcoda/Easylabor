@@ -270,6 +270,22 @@ export interface AdminCategory {
 /** Feriado do ano: os nacionais vêm calculados (id nulo, não se apagam); os demais foram cadastrados pela operação. */
 export interface Holiday { id: string | null; day: string; name: string; uf: string | null; source: 'national' | 'custom' }
 
+export type LeadKind = 'empresa' | 'pessoa' | 'profissional';
+export type LeadStatus = 'new' | 'contacted' | 'won' | 'lost' | 'archived';
+/** Pedido de proposta ou interesse enviado pelo site (sem login). `website` é o campo isca contra robôs: deve ir vazio. */
+export interface LeadInput {
+  kind: LeadKind; name: string; company?: string; cnpj?: string; phone: string; email?: string; city: string; service?: string;
+  quantity?: number; when?: string; message?: string; source?: string; consent: true; website?: string;
+}
+export interface Lead {
+  id: string; created_at: string; kind: LeadKind; name: string; company: string | null; cnpj: string | null; phone: string; email: string | null; city: string;
+  /** A cidade informada é a de lançamento; fora dela é lista de espera. */
+  in_launch_area: boolean; service_slug: string | null; quantity: number | null; when_text: string | null; message: string | null; source: string | null;
+  status: LeadStatus; status_at: string | null; note: string | null;
+}
+export const LEAD_STATUS_LABEL: Record<LeadStatus, string> = { new: 'Nova', contacted: 'Em contato', won: 'Fechada', lost: 'Perdida', archived: 'Arquivada' };
+export const LEAD_KIND_LABEL: Record<LeadKind, string> = { empresa: 'Empresa', pessoa: 'Pessoa', profissional: 'Profissional' };
+
 /** Uma regra ou garantia em texto, gerada da configuração em vigor. */
 export interface PolicyItem { id: string; title: string; text: string }
 export interface PolicySummary {
@@ -396,7 +412,7 @@ export const AUDIT_LABEL: Record<string, string> = {
   'team.deactivated': 'Acesso desativado', 'team.reactivated': 'Acesso reativado',
   'collaborator.linked': 'Colaborador convidado (celular informado)', 'collaborator.unlinked': 'Convite de colaborador cancelado',
   'collaborator.auto_linked': 'Vínculo automático no cadastro do profissional', 'collaborator.auto_hidden': 'Ocultado da busca: colaborador desligado ou fora da base', 'collaborators.sync_requested': 'Carga de colaboradores solicitada',
-  'category.created': 'Serviço criado', 'category.updated': 'Serviço alterado', 'holiday.created': 'Feriado cadastrado', 'holiday.deleted': 'Feriado removido', 'config.updated': 'Parâmetro alterado', 'config.reset': 'Parâmetro restaurado ao padrão',
+  'category.created': 'Serviço criado', 'category.updated': 'Serviço alterado', 'holiday.created': 'Feriado cadastrado', 'holiday.deleted': 'Feriado removido', 'lead.updated': 'Proposta atualizada', 'config.updated': 'Parâmetro alterado', 'config.reset': 'Parâmetro restaurado ao padrão',
 };
 export const auditLabel = (action: string) => AUDIT_LABEL[action] ?? action;
 
@@ -522,6 +538,12 @@ export function createClient(opts: ClientOptions) {
       call<{ slug: string }>('PUT', `/v1/admin/categories/${slug}`, patch),
     createCategory: (c: { slug: string; name: string; min_daily_rate_cents: number; max_daily_rate_cents: number; min_photos_checkout: number; description?: string | null; hours_per_day?: number; includes?: string[]; client_provides?: string[] }) =>
       call<{ slug: string }>('POST', '/v1/admin/categories', c),
+    /** Pública (sem login): pedido de proposta ou interesse vindo do site. */
+    createLead: (l: LeadInput) => call<{ ok: true }>('POST', '/v1/leads', l),
+    adminLeads: (p: { status?: LeadStatus; kind?: LeadKind; q?: string; limit?: number } = {}) =>
+      call<{ items: Lead[]; counts: Record<LeadStatus, number> }>('GET', `/v1/admin/leads${qs(p)}`),
+    updateLead: (id: string, patch: { status?: LeadStatus; note?: string | null }) =>
+      call<{ id: string; status: LeadStatus; note: string | null }>('PATCH', `/v1/admin/leads/${id}`, patch),
     adminHolidays: (year?: number) => call<{ year: number; items: Holiday[] }>('GET', `/v1/admin/holidays${qs({ year })}`),
     createHoliday: (h: { day: string; name: string; uf?: string | null }) => call<{ id: string; day: string; name: string; uf: string | null }>('POST', '/v1/admin/holidays', h),
     deleteHoliday: (id: string) => call<void>('DELETE', `/v1/admin/holidays/${id}`),

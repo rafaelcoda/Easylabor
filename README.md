@@ -13,10 +13,10 @@ Documentação de produto: PRD, especificação técnica, protótipo e guia de e
 | `packages/core` | Regras de negócio puras em TypeScript: preço, antecipação, máquina de estados do pedido, cancelamento e no-show, check-in por GPS, ranking, ledger em partidas dobradas, prazos. **60 testes passando.** |
 | `db/migrations` | Esquema PostgreSQL + PostGIS com as 27 tabelas da especificação, travas de integridade (horários sobrepostos, ledger balanceado, tabelas só de inserção). **15 testes SQL passando.** |
 | Banco na nuvem | Projeto **EasyLabor** no Supabase (região São Paulo, `sa-east-1`) com o esquema, o RLS e o seed aplicados. Ver seção abaixo. |
-| `packages/client` | Cliente tipado da API, compartilhado pelo app e pelo painel. **18 testes passando.** |
+| `packages/client` | Cliente tipado da API, compartilhado pelo app e pelo painel. **19 testes passando.** |
 | `apps/panel` | Painel web da operação (Next.js). Compila. |
 | `apps/mobile` | App em Expo (cliente e profissional). Tipos ok e empacotamento Android ok; **não testado em aparelho**. |
-| `packages/api` | API em TypeScript (Hono + PostgreSQL): busca, cotação, pedido completo até o repasse, cancelamento. **260 testes de integração passando** contra um PostgreSQL real (inclui a função da Netlify). |
+| `packages/api` | API em TypeScript (Hono + PostgreSQL): busca, cotação, pedido completo até o repasse, cancelamento. **275 testes de integração passando** contra um PostgreSQL real (inclui a função da Netlify). |
 | `netlify/` | Função que expõe a API na Netlify (`handler.ts` + `functions/api.mts`). Site `easylabor-api` ligado ao GitHub. |
 
 
@@ -221,6 +221,16 @@ e cadastre um número de teste com código fixo (*Test Phone Numbers and OTPs*, 
 **Autenticação (detalhe técnico):** a API valida o token do Supabase Auth (`supabaseAuthenticator`) e exige que `users.id` seja o id do
 usuário no Supabase Auth. O login por SMS depende de configurar um provedor de SMS no painel do Supabase. Essa parte
 **não foi testada de ponta a ponta** (os testes usam um autenticador falso).
+
+## Site público (`apps/web`)
+
+Site de contratação para **empresas e pessoas**, com lançamento no **Rio de Janeiro**. Next.js estático (como o painel), fontes embutidas (nada vai ao Google) e sem cookies nem análise de visitas.
+- *Páginas:* início, serviços (uma por serviço), como funciona, garantias e cancelamento, pedir proposta, seja profissional, termos e privacidade (**rascunhos**, com aviso visível até a revisão jurídica).
+- *Dados vivos:* serviços (`GET /v1/categories`) e regras (`GET /v1/policies`) são lidos na publicação (bom para o Google) e atualizados no navegador, então o que a operação muda no painel aparece sem nova publicação. Se a API estiver fora, o site usa textos de reserva (`lib/data.ts`; o das regras vem do núcleo). Um serviço novo ganha página própria na próxima publicação.
+- *Propostas:* o formulário envia `POST /v1/leads` (público, sem login). Valida telefone e CNPJ, exige o consentimento (LGPD), descarta robôs (campo isca), conta como uma só o mesmo telefone em 10 minutos e limita 10 envios por hora por origem (guarda só um hash do IP). Cidade fora do Rio entra como **lista de espera** (`in_launch_area = false`). Fica em `leads` (migração `0012_leads.sql`) e a equipe trata em **Propostas** no painel (estado, anotação, WhatsApp com um toque).
+- *CORS:* `/v1/categories`, `/v1/policies` e `POST /v1/leads` aceitam qualquer origem (públicas, sem login nem cookies); o restante continua restrito ao painel.
+- *Publicar:* novo site no Netlify ligado a este repositório, **Base directory = `apps/web`** (o `netlify.toml` já traz o build e a pasta `out`). Variáveis opcionais: `NEXT_PUBLIC_SITE_URL` (domínio próprio), `NEXT_PUBLIC_WHATSAPP` (55 + DDD + número, só dígitos) e `NEXT_PUBLIC_CONTACT_EMAIL`; sem elas, os botões de contato não aparecem.
+- *Ainda não tem:* login e área do cliente no site (pedido pelo próprio site), pagamento e nota fiscal. A fase 1 lança com proposta e atendimento humano.
 
 ## Hospedagem: Netlify
 

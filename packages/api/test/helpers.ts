@@ -18,7 +18,7 @@ export function makeSql(): Sql {
   });
 }
 
-export function makeApp(sql: Sql, devRoutes = true, paymentProvider?: PaymentProvider, extra: { verifyPhotoUploads?: boolean; dbConfig?: boolean; easy365?: Easy365Client; paymentsEnabled?: boolean } = {}) {
+export function makeApp(sql: Sql, devRoutes = true, paymentProvider?: PaymentProvider, extra: { verifyPhotoUploads?: boolean; dbConfig?: boolean; easy365?: Easy365Client; paymentsEnabled?: boolean; corsOrigins?: string[] } = {}) {
   return createApp({
     sql,
     devRoutes,

@@ -12,6 +12,7 @@ const NAV = [
   { href: '/profissionais/', label: 'Profissionais' },
   { href: '/clientes/', label: 'Clientes' },
   { href: '/verificacao/', label: 'Verificação' },
+  { href: '/propostas/', label: 'Propostas' },
   { href: '/equipe/', label: 'Equipe' },
   { href: '/plataforma/', label: 'Plataforma' },
 ];

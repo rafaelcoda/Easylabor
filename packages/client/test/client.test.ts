@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiClientError, PHOTO_BUCKET, STATUS_LABEL, categoryName, createClient, eventLabel, PAYMENT_STATUS_LABEL, WEEKDAYS, auditLabel, formatSetting, LEVEL_NAME, LEVEL_HELP, COLLABORATOR_STATUS_LABEL, SYNC_STATUS_LABEL, syncCodeLabel, formatSyncLog, SYNC_STEP_LABEL, DAY_KIND_LABEL, dayPriceNote, dayExtraLabel, type SyncErrorLog, errorMessage, formatBRL, photoPath } from '../src';
+import { ApiClientError, PHOTO_BUCKET, STATUS_LABEL, categoryName, createClient, eventLabel, PAYMENT_STATUS_LABEL, WEEKDAYS, auditLabel, formatSetting, LEVEL_NAME, LEVEL_HELP, COLLABORATOR_STATUS_LABEL, SYNC_STATUS_LABEL, syncCodeLabel, formatSyncLog, SYNC_STEP_LABEL, DAY_KIND_LABEL, dayPriceNote, dayExtraLabel, LEAD_KIND_LABEL, LEAD_STATUS_LABEL, type SyncErrorLog, errorMessage, formatBRL, photoPath } from '../src';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const make = (impl: (url: string, init: RequestInit) => Response | Promise<Response>, token: string | null = 'tok') => {
@@ -224,5 +224,18 @@ describe('cliente da API', () => {
     expect(dayExtraLabel('sunday_holiday', 15000, 'Finados')).toBe('Adicional de feriado (Finados, +50%)');
     expect(dayExtraLabel('saturday', 11250)).toBe('Adicional de sábado (+12,5%)');
     expect(dayExtraLabel('weekday', 10000)).toBeNull();
+  });
+
+  it('propostas do site: rotas e rótulos', async () => {
+    const { f, api } = make(() => json(200, { ok: true, items: [], counts: {} }));
+    await api.createLead({ kind: 'empresa', name: 'Maria Souza', phone: '21998765432', city: 'Rio de Janeiro', consent: true });
+    expect([f.mock.calls[0]![0], (f.mock.calls[0]![1] as RequestInit).method]).toEqual(['https://api.test/v1/leads', 'POST']);
+    expect(JSON.parse((f.mock.calls[0]![1] as RequestInit).body as string)).toMatchObject({ kind: 'empresa', consent: true });
+    await api.adminLeads({ status: 'new', q: 'aurora', limit: 50 });
+    expect(f.mock.calls[1]![0]).toBe('https://api.test/v1/admin/leads?status=new&q=aurora&limit=50');
+    await api.updateLead('l1', { status: 'contacted', note: 'Ligar' });
+    expect([f.mock.calls[2]![0], (f.mock.calls[2]![1] as RequestInit).method]).toEqual(['https://api.test/v1/admin/leads/l1', 'PATCH']);
+    expect(LEAD_STATUS_LABEL).toEqual({ new: 'Nova', contacted: 'Em contato', won: 'Fechada', lost: 'Perdida', archived: 'Arquivada' });
+    expect(LEAD_KIND_LABEL.profissional).toBe('Profissional');
   });
 });

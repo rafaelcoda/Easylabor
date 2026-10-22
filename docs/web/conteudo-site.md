@@ -3,6 +3,8 @@
 Rascunho de conteúdo para a primeira fase do site, **voltado principalmente a empresas** (e também a pessoas). Cada bloco diz de onde vem o
 texto, para o site nunca prometer o que o produto não faz. Itens marcados **[CONFIRMAR]** dependem de decisão do jurídico, do contador ou do negócio.
 
+**Estado:** a fase 1 pública está construída em `apps/web` (lançamento no **Rio de Janeiro**). Falta a área do cliente (login e pedido pelo site), o pagamento e a nota fiscal.
+
 ## Páginas da fase 1
 
 | Página | Conteúdo | Fonte |

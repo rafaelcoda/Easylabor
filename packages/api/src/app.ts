@@ -15,6 +15,7 @@ import {
   adminHolidays, createHoliday, deleteHoliday, platformOverview, resetConfig, setConfig, setProfessionalVisible, setUserStatus, updateCategory,
 } from './services/manage';
 import { dayInfoFor } from './services/dayPricing';
+import { adminLeads, createLead, updateLead } from './services/leads';
 import { adminPeople } from './services/people';
 import { loadConfig } from './services/settings';
 import { adminCollaborators, linkCollaborator, requestSync, syncErrors, syncRuns, unlinkCollaborator } from './services/collaborators';
@@ -102,6 +103,31 @@ const categoryCreate = z.object({
   min_photos_checkout: z.number().int().min(0).max(10).default(1),
 });
 const configBody = z.object({ value: z.number().int() });
+const phoneField = z.string().trim().min(8).max(30);
+const leadBody = z.object({
+  kind: z.enum(['empresa', 'pessoa', 'profissional']),
+  name: z.string().trim().min(3, 'informe o nome').max(120),
+  company: z.string().trim().max(120).optional(),
+  cnpj: z.string().trim().max(20).optional(),
+  phone: phoneField,
+  email: z.string().trim().max(160).email('e-mail inválido').optional(),
+  city: z.string().trim().min(2, 'informe a cidade').max(80),
+  service: z.string().trim().max(60).optional(),
+  quantity: z.number().int().min(1).max(200).optional(),
+  when: z.string().trim().max(200).optional(),
+  message: z.string().trim().max(800).optional(),
+  source: z.string().trim().max(60).optional(),
+  consent: z.literal(true, { errorMap: () => ({ message: 'é preciso concordar com o uso dos dados para retornarmos o contato' }) }),
+  website: z.string().max(200).optional(),
+});
+const leadPatch = z.object({ status: z.enum(['new', 'contacted', 'won', 'lost', 'archived']).optional(), note: z.string().trim().max(500).nullable().optional() })
+  .refine((b) => b.status !== undefined || b.note !== undefined, { message: 'informe o estado ou a anotação' });
+const leadQuery = z.object({
+  status: z.enum(['new', 'contacted', 'won', 'lost', 'archived']).optional(),
+  kind: z.enum(['empresa', 'pessoa', 'profissional']).optional(),
+  q: z.string().trim().max(80).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
 const holidayBody = z.object({ day: date, name: z.string().trim().min(2).max(80), uf: z.string().trim().length(2).nullable().optional() });
 const collabQuery = z.object({
   ...pageQuery,
@@ -236,6 +262,11 @@ export function createApp(deps: Deps) {
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Rota não encontrada', details: {}, request_id: c.get('requestId') } }, 404));
 
   // ---- públicas
+  // Dados públicos e o formulário do site podem ser lidos de qualquer origem: não usam login nem cookies.
+  const PUBLIC_CORS = new Set(['/v1/categories', '/v1/policies', '/v1/leads']);
+  app.use('/v1/categories', cors({ origin: '*', allowMethods: ['GET', 'OPTIONS'], maxAge: 600 }));
+  app.use('/v1/policies', cors({ origin: '*', allowMethods: ['GET', 'OPTIONS'], maxAge: 600 }));
+  app.use('/v1/leads', cors({ origin: '*', allowMethods: ['POST', 'OPTIONS'], allowHeaders: ['content-type'], maxAge: 600 }));
   app.get('/health', (c) => c.json({ ok: true }));
 
   app.get('/v1/categories', async (c) => {
@@ -248,23 +279,34 @@ export function createApp(deps: Deps) {
   // Regras e garantias em texto, geradas da configuração em vigor (app e site mostram exatamente isto).
   app.get('/v1/policies', async (c) => c.json(policySummary(ctx.config, { paymentsEnabled: ctx.paymentsEnabled ?? false })));
 
+  // Pedido de proposta ou interesse vindo do site (sem login). Sempre 201 para robôs e repetições; só erros reais de preenchimento voltam como erro.
+  app.post('/v1/leads', async (c) => {
+    const raw = (await jsonBody(c.req.raw)) as Record<string, unknown>;
+    for (const k of ['company', 'cnpj', 'email', 'service', 'when', 'message', 'source', 'website']) if (raw && raw[k] === '') delete raw[k];
+    const b = parse(leadBody, raw);
+    const ip = c.req.header('x-nf-client-connection-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'desconhecido';
+    await createLead(ctx, b, ip);
+    return c.json({ ok: true }, 201);
+  });
+
   // ---- autenticadas
   // CORS: só as origens autorizadas (o painel web). O app em Expo não usa navegador e não precisa.
   const allowed = deps.corsOrigins ?? [];
   if (allowed.length > 0) {
-    app.use('/v1/*', cors({
+    const general = cors({
       origin: (origin) => (allowed.includes(origin) ? origin : null),
       allowHeaders: ['authorization', 'content-type', 'idempotency-key', 'x-app-version'],
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       maxAge: 600,
-    }));
+    });
+    app.use('/v1/*', (c, next) => (PUBLIC_CORS.has(c.req.path) ? next() : general(c, next)));
   }
 
   // Rotas que aceitam quem tem login válido mas ainda não completou o cadastro.
   const IDENTITY_ONLY = new Set(['/v1/me', '/v1/me/register', '/v1/admin/accept-invite']);
 
   app.use('/v1/*', async (c, next) => {
-    if (c.req.path === '/v1/categories' || c.req.path === '/v1/policies') return next();
+    if (c.req.path === '/v1/categories' || c.req.path === '/v1/policies' || (c.req.path === '/v1/leads' && c.req.method === 'POST')) return next();
     const user = await deps.authenticate(c.req.raw);
     if (user) {
       c.set('user', user);
@@ -418,6 +460,14 @@ export function createApp(deps: Deps) {
   app.put('/v1/admin/categories/:slug', async (c) => {
     const admin = needOwner(c);
     return c.json(await updateCategory(ctx, admin, c.req.param('slug'), parse(categoryPatch, await jsonBody(c.req.raw))));
+  });
+  app.get('/v1/admin/leads', async (c) => {
+    needRole(c, 'admin');
+    return c.json(await adminLeads(ctx.sql, parse(leadQuery, query(c))));
+  });
+  app.patch('/v1/admin/leads/:id', async (c) => {
+    const admin = needRole(c, 'admin');
+    return c.json(await updateLead(ctx, admin, parse(uuid, c.req.param('id')), parse(leadPatch, await jsonBody(c.req.raw))));
   });
   app.get('/v1/admin/holidays', async (c) => {
     needRole(c, 'admin');

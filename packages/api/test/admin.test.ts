@@ -94,8 +94,12 @@ describe('CORS', () => {
     expect(bad.headers.get('access-control-allow-origin')).toBeNull();
   });
 
-  it('sem origens configuradas, não envia cabeçalhos de CORS', async () => {
-    const r = await app.request('/v1/categories', { headers: { origin: 'https://painel.exemplo.com' } });
-    expect(r.headers.get('access-control-allow-origin')).toBeNull();
+  it('sem origens configuradas, as rotas protegidas não enviam cabeçalhos de CORS (as públicas continuam abertas de propósito)', async () => {
+    for (const path of ['/v1/me', '/v1/admin/leads', '/v1/bookings']) {
+      const r = await app.request(path, { headers: { origin: 'https://painel.exemplo.com' } });
+      expect(r.headers.get('access-control-allow-origin'), path).toBeNull();
+    }
+    const pub = await app.request('/v1/categories', { headers: { origin: 'https://painel.exemplo.com' } });
+    expect(pub.headers.get('access-control-allow-origin')).toBe('*');
   });
 });
