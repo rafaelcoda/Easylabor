@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { ACCOUNT_STATUS_LABEL, formatBRL, type AccountStatus } from '../../../../../packages/client/src';
 import { Shell } from '@/components/Shell';
 import { Badge, Chip, Pager, useDebounced, useLoad } from '@/components/ui';
-import { dateBR, phoneBR } from '@/lib/format';
+import { contactBR, dateBR } from '@/lib/format';
 import { useSession } from '@/lib/session';
 
 const LIMIT = 25;
@@ -42,7 +42,7 @@ export default function Clientes() {
             <tbody>
               {list.data.items.map((c) => (
                 <tr key={c.id} className="click" onClick={() => router.push(`/cliente/?id=${c.id}`)}>
-                  <td><Link className="plain" href={`/cliente/?id=${c.id}`} onClick={(e) => e.stopPropagation()}>{c.full_name}</Link><div className="sub-line"><span className="nowrap">{phoneBR(c.phone)}</span>{c.email ? ` · ${c.email}` : ''}</div></td>
+                  <td><Link className="plain" href={`/cliente/?id=${c.id}`} onClick={(e) => e.stopPropagation()}>{c.full_name}</Link><div className="sub-line"><span className="nowrap">{contactBR(c.phone, c.email)}</span>{c.email ? ` · ${c.email}` : ''}</div></td>
                   <td>{c.kind === 'company' ? 'Empresa' : 'Pessoa'}</td>
                   <td>{c.addresses}</td><td>{c.bookings_total}</td><td>{c.bookings_done}</td>
                   <td>{c.bookings_lost > 0 ? <Badge tone="wait">{c.bookings_lost}</Badge> : <span className="muted">0</span>}</td>

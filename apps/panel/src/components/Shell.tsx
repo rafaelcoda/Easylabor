@@ -32,9 +32,9 @@ export function Shell({ title, subtitle, children }: { title: string; subtitle?:
   if (state.status === 'denied') {
     return (
       <div className="login card">
-        <div className="logo-head"><img src="/simbolo.svg" alt="" /><div><div className="t">Easylabor</div><div className="s">Operação</div></div></div>
+        <div className="logo-head"><img src="/simbolo.svg" alt="" /><div><div className="t">EasyLabor</div><div className="s">Operação</div></div></div>
         <h1>Acesso restrito</h1>
-        <p className="muted">{state.noInvite ? 'Este telefone não tem convite para a equipe da operação. Peça a um administrador para convidar você e entre de novo.' : 'Esta área é só da operação. Sua conta não tem permissão de acesso.'}</p>
+        <p className="muted">{state.noInvite ? 'Este login não tem convite para a equipe da operação. Peça a um administrador para convidar você e entre de novo.' : 'Esta área é só da operação. Sua conta não tem permissão de acesso.'}</p>
         <button className="btn sec" onClick={signOut}>Sair</button>
       </div>
     );
@@ -42,7 +42,7 @@ export function Shell({ title, subtitle, children }: { title: string; subtitle?:
   return (
     <div className="shell">
       <aside className="side">
-        <div className="brand"><img src="/simbolo-fundo-escuro.svg" alt="" />Easylabor</div>
+        <div className="brand"><img src="/simbolo-fundo-escuro.svg" alt="" />EasyLabor</div>
         <div className="sub">Operação</div>
         {NAV.map((n) => (
           <Link key={n.href} href={n.href} className={isOn(path, n.href) ? 'on' : ''}>{n.label}</Link>

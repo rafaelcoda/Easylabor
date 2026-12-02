@@ -83,7 +83,7 @@ Supabase (`src/edge.ts`). A API conecta direto ao PostgreSQL com credencial de s
 | Método e rota | Perfil | O que faz |
 | --- | --- | --- |
 | `GET /health`, `GET /v1/categories` | público | Saúde e categorias |
-| `GET /v1/me`, `POST /v1/me/register` | login (mesmo sem cadastro) | Consulta o perfil; cadastra cliente ou profissional a partir do telefone verificado |
+| `GET /v1/me`, `POST /v1/me/register` | login (mesmo sem cadastro) | Consulta o perfil; cadastra cliente (por telefone ou e-mail verificado) ou profissional (só celular verificado) |
 | `GET/POST/DELETE /v1/client/addresses` | cliente | Endereços (o app informa latitude e longitude) |
 | `PUT /v1/professional/profile`, `offers/:categoria`, `availability/weekly`, `availability/:dia`, `status`; `GET /v1/professional/setup`; `DELETE offers/:categoria` | profissional | Perfil e raio, serviços e valores (dentro da faixa), disponibilidade da semana (dias 1 = segunda a 7 = domingo e horário), ajuste de um dia, "disponível", leitura do cadastro para preencher a tela e remoção de serviço |
 | `GET /v1/admin/kyc/queue`, `POST /v1/admin/kyc/:id/decision` | admin | Fila e decisão de verificação, com log de auditoria |
@@ -230,6 +230,7 @@ Site de contratação para **empresas e pessoas**, com lançamento no **Rio de J
 - *Propostas:* o formulário envia `POST /v1/leads` (público, sem login). Valida telefone e CNPJ, exige o consentimento (LGPD), descarta robôs (campo isca), conta como uma só o mesmo telefone em 10 minutos e limita 10 envios por hora por origem (guarda só um hash do IP). Cidade fora do Rio entra como **lista de espera** (`in_launch_area = false`). Fica em `leads` (migração `0012_leads.sql`) e a equipe trata em **Propostas** no painel (estado, anotação, WhatsApp com um toque).
 - *CORS:* `/v1/categories`, `/v1/policies` e `POST /v1/leads` aceitam qualquer origem (públicas, sem login nem cookies); o restante continua restrito ao painel.
 - *Publicar:* novo site no Netlify ligado a este repositório, **Base directory = `apps/web`** (o `netlify.toml` já traz o build e a pasta `out`). Variáveis opcionais: `NEXT_PUBLIC_SITE_URL` (domínio próprio), `NEXT_PUBLIC_WHATSAPP` (55 + DDD + número, só dígitos) e `NEXT_PUBLIC_CONTACT_EMAIL`; sem elas, os botões de contato não aparecem.
+- *Propostas de página de serviço:* `/exemplos/` traz sete protótipos interativos para escolher o desenho (A: página de contratação com painel "monte a sua diária"; B: busca com filtros e "Sua equipe"; C: mapa em anéis por distância; D: assistente que indica a equipe; E: grade de escala por profissional e dia; F: mapa da C com escala por dia; G: mapa de obras, com a equipe de cada endereço). Usam o serviço e os adicionais reais, mas profissionais, avaliações e distâncias são **ilustrativos** (rostos desenhados; com `?fotos=reais` leem fotos de `apps/web/public/exemplos/fotos/p1.jpg` a `p6.jpg`, se existirem, e voltam ao desenho se faltar alguma; ver o LEIA-ME da pasta sobre direitos de imagem), com aviso na tela, `noindex` e fora do mapa do site. Ao escolher, a versão real passa a ler a oferta da API; a taxa de serviço (hoje fixa em 5% no protótipo) deve vir de `/v1/policies`.
 - *Ainda não tem:* login e área do cliente no site (pedido pelo próprio site), pagamento e nota fiscal. A fase 1 lança com proposta e atendimento humano.
 
 ## Hospedagem: Netlify

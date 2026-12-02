@@ -26,7 +26,8 @@ export const toneOf = (s: BookingStatus) => TONE[s] ?? 'wait';
 export const dateBR = (iso: string) => new Date(Date.parse(iso) - 3 * 3_600_000).toISOString().slice(0, 10).split('-').reverse().join('/');
 export const dateTimeBR = (iso: string) => `${dateBR(iso)} ${timeSP(iso)}`;
 /** "(27) 99999-0001" a partir de "+5527999990001". */
-export function phoneBR(p: string): string {
+export function phoneBR(p: string | null | undefined): string {
+  if (!p) return '—';
   const d = p.replace(/\D/g, '');
   if (d.length === 13 && d.startsWith('55')) return `(${d.slice(2, 4)}) ${d.slice(4, 9)}-${d.slice(9)}`;
   return p;
@@ -35,3 +36,6 @@ export const dayShort = (day: string) => day.split('-').reverse().slice(0, 2).jo
 
 /** "2022-03-14" -> "14/03/2022" (data sem hora). */
 export const dateOnlyBR = (d: string) => d.slice(0, 10).split('-').reverse().join('/');
+
+/** Como falar com a pessoa: celular formatado ou, sem celular (login por e-mail), o e-mail. */
+export const contactBR = (phone: string | null | undefined, email?: string | null): string => (phone ? phoneBR(phone) : (email ?? '—'));

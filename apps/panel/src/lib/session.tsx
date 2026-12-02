@@ -18,6 +18,8 @@ interface Ctx {
   api: ApiClient;
   sendCode: (phone: string) => Promise<string | null>;
   verifyCode: (phone: string, code: string) => Promise<string | null>;
+  sendEmailCode: (email: string) => Promise<string | null>;
+  verifyEmailCode: (email: string, code: string) => Promise<string | null>;
   signOut: () => Promise<void>;
 }
 
@@ -28,7 +30,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ status: 'loading' });
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    // Entrada pelo site (login único): a sessão chega no fragmento do endereço (#at=...&rt=...), que nunca vai a servidores.
+    // É lida e apagada do endereço na hora.
+    const boot = async () => {
+      try {
+        const h = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const at = h.get('at');
+        const rt = h.get('rt');
+        if (at && rt) {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          await supabase.auth.setSession({ access_token: at, refresh_token: rt });
+        }
+      } catch {
+        /* sem fragmento válido: segue o login normal */
+      }
+      const { data } = await supabase.auth.getSession();
+      setSession(data.session);
+    };
+    void boot();
     const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => data.subscription.unsubscribe();
   }, []);
@@ -63,6 +82,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     api,
     async sendCode(phone) {
       const { error } = await supabase.auth.signInWithOtp({ phone });
+      return error ? error.message : null;
+    },
+    async sendEmailCode(email) {
+      const { error } = await supabase.auth.signInWithOtp({ email: email.trim().toLowerCase(), options: { shouldCreateUser: true } });
+      return error ? error.message : null;
+    },
+    async verifyEmailCode(email, code) {
+      const { error } = await supabase.auth.verifyOtp({ email: email.trim().toLowerCase(), token: code.replace(/\D/g, ''), type: 'email' });
       return error ? error.message : null;
     },
     async verifyCode(phone, code) {

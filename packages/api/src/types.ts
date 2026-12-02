@@ -19,6 +19,8 @@ export interface AuthUser {
 export interface Identity {
   id: string;
   phone: string | null;
+  /** E-mail confirmado pelo código do login (nunca um e-mail não verificado). */
+  email?: string | null;
 }
 
 export type Authenticate = (req: Request) => Promise<AuthUser | null>;

@@ -6,7 +6,7 @@ import { Suspense, useState } from 'react';
 import { ACCOUNT_STATUS_LABEL, auditLabel, categoryName, errorMessage, formatBRL } from '../../../../../packages/client/src';
 import { Shell } from '@/components/Shell';
 import { Badge, Facts, StatusBadge, useLoad } from '@/components/ui';
-import { dateBR, dateTimeBR, phoneBR } from '@/lib/format';
+import { dateBR, dateTimeBR, contactBR, phoneBR } from '@/lib/format';
 import { useSession } from '@/lib/session';
 
 function Detail() {
@@ -26,7 +26,7 @@ function Detail() {
   const { user, profile, addresses, totals, bookings, history } = d.data;
 
   return (
-    <Shell title={user.full_name} subtitle={`${phoneBR(user.phone)} · cadastro em ${dateBR(user.created_at)}`}>
+    <Shell title={user.full_name} subtitle={`${contactBR(user.phone, user.email)} · cadastro em ${dateBR(user.created_at)}`}>
       <Link className="back" href="/clientes/">‹ Clientes</Link>
       <div className="head-row">
         <div className="row">{user.status === 'active' ? <Badge tone="ok">Conta ativa</Badge> : <Badge tone="bad">Conta {ACCOUNT_STATUS_LABEL[user.status].toLowerCase()}</Badge>}{profile?.kind === 'company' && <Badge tone="done">Empresa</Badge>}</div>
@@ -48,7 +48,7 @@ function Detail() {
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Dados</h2>
           <Facts rows={[
-            ['Conta', ACCOUNT_STATUS_LABEL[user.status]], ['Telefone', phoneBR(user.phone)], ['E-mail', user.email], ['Termos aceitos', user.terms_version],
+            ['Conta', ACCOUNT_STATUS_LABEL[user.status]], ['Telefone', contactBR(user.phone, user.email)], ['E-mail', user.email], ['Termos aceitos', user.terms_version],
             ['Tipo', profile?.kind === 'company' ? 'Empresa' : 'Pessoa'], ...(profile?.kind === 'company' ? [['CNPJ', profile.cnpj_masked] as [string, string | null]] : []),
           ]} />
         </div>

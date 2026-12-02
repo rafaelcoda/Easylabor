@@ -21,6 +21,7 @@ export interface Me {
   role?: Role;
   full_name?: string;
   phone: string | null;
+  email?: string | null;
   next_step: string;
   /** Só para administradores. */
   admin_level?: AdminLevel;
@@ -230,7 +231,7 @@ export interface AdminProfessionalDetail {
     register: string | null; status: string; contract: string | null; branch: string | null; role: string | null; position: string | null;
     work_shift: string | null; notation_rule: string | null; hired_on: string | null; missing_since: string | null;
   } | null;
-  user: { id: string; full_name: string; phone: string; email: string | null; status: AccountStatus; created_at: string; terms_version: string | null };
+  user: { id: string; full_name: string; phone: string | null; email: string | null; status: AccountStatus; created_at: string; terms_version: string | null };
   profile: {
     bio: string | null; radius_km: number; pix_key_masked: string; lat: number; lng: number; kyc_status: string; kyc_reason: string | null; visible: boolean; level: string;
     rating_avg: number; rating_count: number; completed_count: number; attendance_rate: number | null; acceptance_rate: number | null;
@@ -242,7 +243,7 @@ export interface AdminProfessionalDetail {
   history: AuditItem[];
 }
 export interface AdminClientRow {
-  id: string; full_name: string; phone: string; email: string | null; status: AccountStatus; created_at: string; kind: string | null;
+  id: string; full_name: string; phone: string | null; email: string | null; status: AccountStatus; created_at: string; kind: string | null;
   addresses: number; bookings_total: number; bookings_done: number; bookings_lost: number; spent_cents: number;
 }
 export interface AdminClientList { total: number; summary: { total: number; active: number; suspended: number; companies: number }; items: AdminClientRow[] }
@@ -300,10 +301,10 @@ export interface AdminSetting {
 }
 
 export interface TeamMember {
-  id: string; full_name: string; phone: string; status: AccountStatus; level: AdminLevel; created_at: string; actions_30d: number; last_action: string | null;
+  id: string; full_name: string; phone: string | null; email: string | null; status: AccountStatus; level: AdminLevel; created_at: string; actions_30d: number; last_action: string | null;
 }
 export interface TeamInvite {
-  id: string; phone: string; full_name: string; level: AdminLevel; created_at: string; expires_at: string; expired: boolean; invited_by_name: string;
+  id: string; phone: string | null; email: string | null; full_name: string; level: AdminLevel; created_at: string; expires_at: string; expired: boolean; invited_by_name: string;
 }
 export interface TeamOverview { me: { id: string; level: AdminLevel }; members: TeamMember[]; invites: TeamInvite[] }
 
@@ -563,7 +564,7 @@ export function createClient(opts: ClientOptions) {
     linkCollaborator: (id: string, phone: string) => call<{ id: string; state: LinkState; phone: string | null }>('PUT', `/v1/admin/collaborators/${id}/link`, { phone }),
     unlinkCollaborator: (id: string) => call<void>('DELETE', `/v1/admin/collaborators/${id}/link`),
     adminTeam: () => call<TeamOverview>('GET', '/v1/admin/team'),
-    inviteMember: (b: { full_name: string; phone: string; level: AdminLevel }) => call<{ id: string; phone: string; level: AdminLevel; expires_at: string }>('POST', '/v1/admin/team/invites', b),
+    inviteMember: (b: { full_name: string; phone?: string; email?: string; level: AdminLevel }) => call<{ id: string; phone: string | null; email: string | null; level: AdminLevel; expires_at: string }>('POST', '/v1/admin/team/invites', b),
     revokeInvite: (id: string) => call<void>('DELETE', `/v1/admin/team/invites/${id}`),
     setMemberLevel: (id: string, level: AdminLevel) => call<{ id: string; level: AdminLevel }>('PUT', `/v1/admin/team/members/${id}`, { level }),
     deactivateMember: (id: string) => call<{ id: string; status: AccountStatus }>('POST', `/v1/admin/team/members/${id}/deactivate`, {}),
