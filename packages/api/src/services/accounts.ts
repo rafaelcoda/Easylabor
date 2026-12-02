@@ -25,7 +25,11 @@ export interface RegisterInput {
 
 export async function register(ctx: Ctx, identity: Identity, input: RegisterInput) {
   const phone = normalizePhone(identity.phone);
-  if (!phone) throw unprocessable('phone_missing', 'O login precisa de um telefone verificado');
+  const verifiedEmail = identity.email ? identity.email.trim().toLowerCase() : null;
+  if (!phone && !verifiedEmail) throw unprocessable('phone_missing', 'O login precisa de um telefone ou e-mail verificado');
+  // Profissional usa o app e é vinculado pelo celular: precisa de telefone verificado.
+  if (input.role === 'professional' && !phone) throw unprocessable('phone_required', 'Profissionais entram com celular verificado, pelo aplicativo');
+  const email = verifiedEmail ?? (input.email ? input.email.trim().toLowerCase() : null);
   const kind = input.clientKind ?? 'person';
   if (input.role === 'client' && kind === 'company' && !/^\d{14}$/.test((input.cnpj ?? '').replace(/\D/g, ''))) {
     throw unprocessable('cnpj_invalid', 'Informe um CNPJ com 14 dígitos');
@@ -33,13 +37,14 @@ export async function register(ctx: Ctx, identity: Identity, input: RegisterInpu
 
   await inTransaction(ctx.sql, async (tx) => {
     if ((await tx`SELECT 1 FROM users WHERE id = ${identity.id}`)[0]) throw conflict('already_registered', 'Este usuário já está cadastrado');
-    if ((await tx`SELECT 1 FROM users WHERE phone = ${phone}`)[0]) throw conflict('phone_in_use', 'Este telefone já pertence a outra conta');
-    if (input.email && (await tx`SELECT 1 FROM users WHERE email = ${input.email}`)[0]) throw conflict('email_in_use', 'Este e-mail já está em uso');
+    if (phone && (await tx`SELECT 1 FROM users WHERE phone = ${phone}`)[0]) throw conflict('phone_in_use', 'Este telefone já pertence a outra conta');
+    if (email && (await tx`SELECT 1 FROM users WHERE lower(email) = ${email}`)[0]) throw conflict('email_in_use', 'Este e-mail já está em uso');
 
     const now = ctx.now().toISOString();
     await tx`
-      INSERT INTO users (id, role, full_name, phone, phone_verified_at, email, accepted_terms_version, accepted_terms_at)
-      VALUES (${identity.id}, ${input.role}, ${input.fullName}, ${phone}, ${now}::timestamptz, ${input.email ?? null}, ${input.termsVersion}, ${now}::timestamptz)`;
+      INSERT INTO users (id, role, full_name, phone, phone_verified_at, email, email_verified_at, accepted_terms_version, accepted_terms_at)
+      VALUES (${identity.id}, ${input.role}, ${input.fullName}, ${phone}, ${phone ? now : null}::timestamptz, ${email},
+              ${verifiedEmail ? now : null}::timestamptz, ${input.termsVersion}, ${now}::timestamptz)`;
     if (input.role === 'client') {
       const cnpj = kind === 'company' ? (input.cnpj ?? '').replace(/\D/g, '') : null;
       await tx`INSERT INTO client_profiles (user_id, kind, cnpj) VALUES (${identity.id}, ${kind}, ${cnpj})`;

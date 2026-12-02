@@ -143,7 +143,14 @@ const syncErrorsQuery = z.object({
   level: z.enum(['error', 'warning']).optional(),
 });
 const levelSchema = z.enum(['owner', 'operator']);
-const inviteBody = z.object({ full_name: z.string().trim().min(3, 'informe o nome').max(120), phone: z.string().trim().min(8).max(30), level: levelSchema.default('operator') });
+const inviteBody = z
+  .object({
+    full_name: z.string().trim().min(3, 'informe o nome').max(120),
+    phone: z.string().trim().min(8).max(30).optional(),
+    email: z.string().trim().email('e-mail inválido').max(200).optional(),
+    level: levelSchema.default('operator'),
+  })
+  .refine((b) => Boolean(b.phone) !== Boolean(b.email), { message: 'informe o telefone ou o e-mail (um dos dois)' });
 const levelBody = z.object({ level: levelSchema });
 
 const searchQuery = z
@@ -326,7 +333,7 @@ export function createApp(deps: Deps) {
     const user = c.get('user');
     if (user) return c.json(await getMe(ctx, user));
     const identity = c.get('identity');
-    return c.json({ registered: false, id: identity?.id, phone: identity?.phone ?? null, next_step: 'register' });
+    return c.json({ registered: false, id: identity?.id, phone: identity?.phone ?? null, email: identity?.email ?? null, next_step: 'register' });
   });
 
   app.delete('/v1/me', async (c) => c.json(await deleteAccount(ctx, userOf(c))));
@@ -530,7 +537,7 @@ export function createApp(deps: Deps) {
   app.post('/v1/admin/team/invites', async (c) => {
     const owner = needOwner(c);
     const b = parse(inviteBody, await jsonBody(c.req.raw));
-    return c.json(await inviteMember(ctx, owner, { fullName: b.full_name, phone: b.phone, level: b.level }), 201);
+    return c.json(await inviteMember(ctx, owner, { fullName: b.full_name, phone: b.phone, email: b.email, level: b.level }), 201);
   });
   app.delete('/v1/admin/team/invites/:id', async (c) => {
     await revokeInvite(ctx, needOwner(c), parse(uuid, c.req.param('id')));

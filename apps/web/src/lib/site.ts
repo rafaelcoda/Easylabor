@@ -13,6 +13,13 @@ export const SITE = {
 } as const;
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'https://easylabor-api.netlify.app';
+/** Painel da operação. A sessão é entregue a ele pelo login do site (só este endereço é aceito como destino). */
+export const PANEL_URL = (process.env.NEXT_PUBLIC_PANEL_URL ?? 'https://easylabor-painel.netlify.app').replace(/\/$/, '');
+/** Valores PÚBLICOS do Supabase (a chave publicável é feita para ir ao navegador). */
+export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'https://hbyzutbpkzaiuutgiaqs.supabase.co';
+export const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_KEY ?? 'sb_publishable_k4sDbuakhrxCfW7Lg2ROYA_QtcpX55Q';
+/** Versão dos termos aceita no cadastro (a mesma do aplicativo). */
+export const TERMS_VERSION = 'v1';
 
 export const NAV = [
   { href: '/servicos/', label: 'Serviços' },

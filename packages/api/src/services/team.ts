@@ -27,48 +27,50 @@ async function assertAnotherOwner(tx: Sql, exceptId: string) {
 export async function listTeam(ctx: Ctx, me: AuthUser) {
   const since = new Date(ctx.now().getTime() - 30 * 86_400_000).toISOString();
   const members = await ctx.sql`
-    SELECT u.id, u.full_name, u.phone, u.status, u.admin_level, u.created_at,
+    SELECT u.id, u.full_name, u.phone, u.email, u.status, u.admin_level, u.created_at,
            (SELECT count(*)::int FROM audit_logs a WHERE a.actor_id = u.id AND a.created_at > ${since}::timestamptz) AS actions_30d,
            (SELECT max(a.created_at) FROM audit_logs a WHERE a.actor_id = u.id) AS last_action
     FROM users u WHERE u.role = 'admin'
     ORDER BY (u.status = 'active') DESC, (u.admin_level = 'owner') DESC NULLS LAST, u.created_at, u.id`;
   const invites = await ctx.sql`
-    SELECT i.id, i.phone, i.full_name, i.level, i.created_at, i.expires_at, b.full_name AS invited_by_name
+    SELECT i.id, i.phone, i.email, i.full_name, i.level, i.created_at, i.expires_at, b.full_name AS invited_by_name
     FROM admin_invites i JOIN users b ON b.id = i.invited_by
     WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL ORDER BY i.created_at DESC`;
   const now = ctx.now();
   return {
     me: { id: me.id, level: me.adminLevel ?? 'operator' },
     members: members.map((m) => ({
-      id: m.id, full_name: m.full_name, phone: m.phone, status: m.status, level: levelOf(m.admin_level), created_at: iso(m.created_at),
+      id: m.id, full_name: m.full_name, phone: m.phone, email: m.email, status: m.status, level: levelOf(m.admin_level), created_at: iso(m.created_at),
       actions_30d: m.actions_30d, last_action: iso(m.last_action),
     })),
     invites: invites.map((i) => ({
-      id: i.id, phone: i.phone, full_name: i.full_name, level: levelOf(i.level), created_at: iso(i.created_at), expires_at: iso(i.expires_at),
+      id: i.id, phone: i.phone, email: i.email, full_name: i.full_name, level: levelOf(i.level), created_at: iso(i.created_at), expires_at: iso(i.expires_at),
       expired: (i.expires_at as Date) <= now, invited_by_name: i.invited_by_name,
     })),
   };
 }
 
-export async function inviteMember(ctx: Ctx, owner: AuthUser, input: { fullName: string; phone: string; level: AdminLevel }) {
-  const phone = brPhone(input.phone);
-  if (!phone) throw unprocessable('phone_invalid', 'Informe um telefone válido, com DDD');
+export async function inviteMember(ctx: Ctx, owner: AuthUser, input: { fullName: string; phone?: string; email?: string; level: AdminLevel }) {
+  const email = input.email ? input.email.trim().toLowerCase() : null;
+  const phone = email ? null : brPhone(input.phone ?? '');
+  if (!email && !phone) throw unprocessable('phone_invalid', 'Informe um telefone válido, com DDD, ou um e-mail');
+  const label = email ? 'este e-mail' : 'este telefone';
   return inTransaction(ctx.sql, async (tx) => {
-    if ((await tx`SELECT 1 FROM users WHERE phone = ${phone}`)[0]) {
-      throw conflict('phone_in_use', 'Já existe uma conta com este telefone. Convide a pessoa com outro número.');
+    if ((await tx`SELECT 1 FROM users WHERE ${email ? tx`lower(email) = ${email}` : tx`phone = ${phone}`}`)[0]) {
+      throw conflict(email ? 'email_in_use' : 'phone_in_use', `Já existe uma conta com ${label}. Convide a pessoa com outro contato.`);
     }
-    const open = (await tx`SELECT id, expires_at FROM admin_invites WHERE phone = ${phone} AND accepted_at IS NULL AND revoked_at IS NULL FOR UPDATE`)[0];
+    const open = (await tx`SELECT id, expires_at FROM admin_invites WHERE ${email ? tx`lower(email) = ${email}` : tx`phone = ${phone}`} AND accepted_at IS NULL AND revoked_at IS NULL FOR UPDATE`)[0];
     if (open) {
-      if ((open.expires_at as Date) > ctx.now()) throw conflict('invite_exists', 'Já existe um convite em aberto para este telefone.');
+      if ((open.expires_at as Date) > ctx.now()) throw conflict('invite_exists', `Já existe um convite em aberto para ${label}.`);
       await tx`UPDATE admin_invites SET revoked_at = ${ctx.now().toISOString()}::timestamptz WHERE id = ${open.id}`; // vencido: dá lugar ao novo
     }
     const expires = new Date(ctx.now().getTime() + INVITE_DAYS * 86_400_000);
     const r = await tx`
-      INSERT INTO admin_invites (phone, full_name, level, invited_by, created_at, expires_at)
-      VALUES (${phone}, ${input.fullName}, ${input.level}, ${owner.id}, ${ctx.now().toISOString()}::timestamptz, ${expires.toISOString()}::timestamptz) RETURNING id`;
+      INSERT INTO admin_invites (phone, email, full_name, level, invited_by, created_at, expires_at)
+      VALUES (${phone}, ${email}, ${input.fullName}, ${input.level}, ${owner.id}, ${ctx.now().toISOString()}::timestamptz, ${expires.toISOString()}::timestamptz) RETURNING id`;
     const id = r[0]!.id as string;
-    await audit(tx, owner.id, 'team.invited', 'admin_invites', id, null, { name: input.fullName, phone: last4(phone), level: input.level });
-    return { id, phone, level: input.level, expires_at: expires.toISOString() };
+    await audit(tx, owner.id, 'team.invited', 'admin_invites', id, null, { name: input.fullName, ...(email ? { email } : { phone: last4(phone!) }), level: input.level });
+    return { id, phone, email, level: input.level, expires_at: expires.toISOString() };
   });
 }
 
@@ -76,7 +78,7 @@ export async function revokeInvite(ctx: Ctx, owner: AuthUser, id: string) {
   await inTransaction(ctx.sql, async (tx) => {
     const r = await tx`UPDATE admin_invites SET revoked_at = ${ctx.now().toISOString()}::timestamptz WHERE id = ${id} AND accepted_at IS NULL AND revoked_at IS NULL RETURNING full_name, phone`;
     if (!r[0]) throw notFound('Convite');
-    await audit(tx, owner.id, 'team.invite_revoked', 'admin_invites', id, { name: r[0].full_name, phone: last4(String(r[0].phone)) }, null);
+    await audit(tx, owner.id, 'team.invite_revoked', 'admin_invites', id, { name: r[0].full_name, phone: r[0].phone ? last4(String(r[0].phone)) : null }, null);
   });
 }
 
@@ -117,18 +119,25 @@ export async function setMemberStatus(ctx: Ctx, owner: AuthUser, memberId: strin
  */
 export async function acceptInvite(ctx: Ctx, identity: Identity) {
   const phone = normalizePhone(identity.phone);
-  if (!phone) throw unprocessable('phone_missing', 'O login precisa de um telefone verificado');
+  const email = identity.email ? identity.email.trim().toLowerCase() : null;
+  if (!phone && !email) throw unprocessable('phone_missing', 'O login precisa de um telefone ou e-mail verificado');
   return inTransaction(ctx.sql, async (tx) => {
     if ((await tx`SELECT 1 FROM users WHERE id = ${identity.id}`)[0]) throw conflict('already_registered', 'Este usuário já está cadastrado');
     const inv = (await tx`
-      SELECT id, full_name, level FROM admin_invites
-      WHERE phone = ${phone} AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ${ctx.now().toISOString()}::timestamptz FOR UPDATE`)[0];
-    if (!inv) throw notFound('Convite para este telefone');
-    if ((await tx`SELECT 1 FROM users WHERE phone = ${phone}`)[0]) throw conflict('phone_in_use', 'Já existe uma conta com este telefone');
+      SELECT id, full_name, level, phone, email FROM admin_invites
+      WHERE ((${phone}::text IS NOT NULL AND phone = ${phone}) OR (${email}::text IS NOT NULL AND lower(email) = ${email}))
+        AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ${ctx.now().toISOString()}::timestamptz FOR UPDATE`)[0];
+    if (!inv) throw notFound('Convite para este login');
+    const byEmail = Boolean(inv.email);
+    const userPhone = byEmail ? null : (inv.phone as string);
+    const userEmail = byEmail ? (inv.email as string).toLowerCase() : null;
+    if (userPhone && (await tx`SELECT 1 FROM users WHERE phone = ${userPhone}`)[0]) throw conflict('phone_in_use', 'Já existe uma conta com este telefone');
+    if (userEmail && (await tx`SELECT 1 FROM users WHERE lower(email) = ${userEmail}`)[0]) throw conflict('email_in_use', 'Já existe uma conta com este e-mail');
     const now = ctx.now().toISOString();
     await tx`
-      INSERT INTO users (id, role, admin_level, full_name, phone, phone_verified_at, accepted_terms_version, accepted_terms_at)
-      VALUES (${identity.id}, 'admin', ${inv.level}, ${inv.full_name}, ${phone}, ${now}::timestamptz, 'staff-v1', ${now}::timestamptz)`;
+      INSERT INTO users (id, role, admin_level, full_name, phone, phone_verified_at, email, email_verified_at, accepted_terms_version, accepted_terms_at)
+      VALUES (${identity.id}, 'admin', ${inv.level}, ${inv.full_name}, ${userPhone}, ${userPhone ? now : null}::timestamptz,
+              ${userEmail}, ${userEmail ? now : null}::timestamptz, 'staff-v1', ${now}::timestamptz)`;
     await tx`UPDATE admin_invites SET accepted_at = ${now}::timestamptz, accepted_user_id = ${identity.id} WHERE id = ${inv.id}`;
     await audit(tx, identity.id, 'team.invite_accepted', 'users', identity.id, null, { level: inv.level });
     return { id: identity.id, role: 'admin' as const, level: levelOf(inv.level) };

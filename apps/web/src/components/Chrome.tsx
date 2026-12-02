@@ -24,8 +24,10 @@ export function Header() {
           <summary>Menu</summary>
           <div className="menu-pop">
             {NAV.map((n) => <Link key={n.href} href={n.href}>{n.label}</Link>)}
+            <Link href="/entrar/">Entrar</Link>
           </div>
         </details>
+        <Link href="/entrar/" className="entrar">Entrar</Link>
         <Link href="/proposta/" className="btn cta"><span className="long">Pedir proposta</span><span className="short">Proposta</span></Link>
       </div>
     </header>

@@ -28,7 +28,7 @@ export function makeApp(sql: Sql, devRoutes = true, paymentProvider?: PaymentPro
     // Simula o Supabase Auth: o cabeçalho x-test-auth-id (e x-test-phone) representa um token válido.
     identify: async (req) => {
       const id = req.headers.get('x-test-auth-id');
-      return id ? { id, phone: req.headers.get('x-test-phone') } : null;
+      return id ? { id, phone: req.headers.get('x-test-phone'), email: req.headers.get('x-test-email') } : null;
     },
     authenticate: async (req): Promise<AuthUser | null> => {
       const id = req.headers.get('x-test-user');
@@ -117,7 +117,11 @@ export async function ledgerBalance(sql: Sql, bookingId: string, account: string
 }
 
 /** Login simulado de alguém ainda sem cadastro (token válido do Supabase Auth). */
-export const asIdentity = (authId: string, phone: string | null) => ({ 'x-test-auth-id': authId, ...(phone ? { 'x-test-phone': phone } : {}) });
+export const asIdentity = (authId: string, phone: string | null, email: string | null = null) => ({
+  'x-test-auth-id': authId,
+  ...(phone ? { 'x-test-phone': phone } : {}),
+  ...(email ? { 'x-test-email': email } : {}),
+});
 
 export async function seedAdminOnly(sql: Sql): Promise<string> {
   await sql`TRUNCATE users CASCADE`;
