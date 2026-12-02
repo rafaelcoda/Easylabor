@@ -1,0 +1,19 @@
+Fotos reais para os protótipos de página de serviço (/exemplos/a/ e /exemplos/b/)
+
+Coloque aqui 6 fotos QUADRADAS em JPEG, com estes nomes. Depois abra a página com "?fotos=reais"
+(ou use o link "Ver com fotos" no aviso amarelo). Se um arquivo faltar, aparece o desenho no lugar.
+
+  p1.jpg  Marcos S.    homem
+  p2.jpg  Patrícia M.  mulher
+  p3.jpg  Rafaela T.   mulher
+  p4.jpg  Diego L.     homem
+  p5.jpg  Juliana R.   mulher
+  p6.jpg  André P.     homem
+
+Tamanho: pelo menos 400 x 400 pixels, rosto centralizado, até 150 KB cada.
+
+Direitos de imagem (importante):
+  - Use só fotos que você tem direito de usar: de profissionais reais, COM autorização por escrito,
+    ou de banco de imagens com licença que permita uso comercial.
+  - Estes nomes, notas e avaliações são inventados. Não os associe a pessoas reais em páginas públicas.
+  - Antes do lançamento, apague as pastas /exemplos e use só fotos de profissionais cadastrados e aprovados.
